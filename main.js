@@ -37,6 +37,9 @@ const fmtHM = (ms) => moment(ms).format('H:mm');
 const hmFromMin = (min) => `${Math.floor(min / 60)}:${String(min % 60).padStart(2, '0')}`;
 const isHeading = (line) => /^#{1,6}\s/.test(line);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+/** 一段跑多久算「大概是忘了点」 */
+const STALE_MS = 4 * 3600 * 1000;
+
 const ENTRY_RE = /^(\s*)-\s*@\s*(\d{1,2}):(\d{2})\s*[-–—]\s*(\d{1,2}):(\d{2})\s+(.*)$/;
 
 /** 全角数字/冒号/＠/破折号 → 半角，只为匹配，显示仍用原始行 */
@@ -376,7 +379,7 @@ class RiverLogPlugin extends Plugin {
     if (!run || !run.start) return;
     const runDate = run.date || moment(run.start).format('YYYY-MM-DD');
     if (runDate === todayKey()) {
-      if (Date.now() - run.start > 6 * 3600 * 1000) {
+      if (Date.now() - run.start > STALE_MS) {
         new StaleSessionModal(this.app, this, run).open();
       }
       return;
@@ -887,7 +890,7 @@ async function renderRiverUI(container, plugin, opts) {
     pauseBtn.onclick = async (e) => { e.stopPropagation(); await plugin.pauseCurrent(); };
     const stop = btns.createEl('button', { cls: 'river-stop', text: '结束' });
     stop.onclick = async (e) => { e.stopPropagation(); await plugin.stopCurrent(); };
-    if (status.now - run.start > 6 * 3600 * 1000) {
+    if (status.now - run.start > STALE_MS) {
       cur.createDiv({ cls: 'river-cur-warn', text: '跑了半天，是不是忘了点下一件事' });
     }
   } else if (paused) {
