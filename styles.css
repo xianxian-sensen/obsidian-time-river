@@ -530,3 +530,16 @@ body.is-mobile .river-view {
   opacity: 0.8;
   user-select: none;
 }
+
+/* 运行中/暂停中的两个按钮 */
+.river-cur-btns {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.river-stop.is-ghost {
+  background: rgba(255, 255, 255, 0.08);
+  border-color: rgba(255, 255, 255, 0.4);
+  font-weight: 600;
+}

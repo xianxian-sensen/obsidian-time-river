@@ -25,9 +25,9 @@ const DEFAULT_SETTINGS = {
   sectionWord: '河流',
   minSeconds: 60,
   gapMinutes: 20,
-  showTodoLink: false,
   uiTab: 'timer',
-  running: null // { name, emoji, color, start, date }
+  running: null, // { name, color, start, date }
+  paused: null   // { name, color } —— 暂停后等继续，前一段已经记掉了
 };
 
 /* ---------------- 纯函数 ---------------- */
@@ -37,7 +37,16 @@ const fmtHM = (ms) => moment(ms).format('H:mm');
 const hmFromMin = (min) => `${Math.floor(min / 60)}:${String(min % 60).padStart(2, '0')}`;
 const isHeading = (line) => /^#{1,6}\s/.test(line);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const ENTRY_RE = /^(\s*)-\s*@(\d{1,2}):(\d{2})-(\d{1,2}):(\d{2})\s+(.*)$/;
+const ENTRY_RE = /^(\s*)-\s*@\s*(\d{1,2}):(\d{2})\s*[-–—]\s*(\d{1,2}):(\d{2})\s+(.*)$/;
+
+/** 全角数字/冒号/＠/破折号 → 半角，只为匹配，显示仍用原始行 */
+function normalizeWidths(str) {
+  return String(str || '')
+    .replace(/[０-９]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xFEE0))
+    .replace(/：/g, ':')
+    .replace(/＠/g, '@')
+    .replace(/[–—]/g, '-');
+}
 
 function pad2(n) { return String(n).padStart(2, '0'); }
 
@@ -48,6 +57,23 @@ function fmtDuration(ms) {
   const h = Math.floor(min / 60);
   const m = min % 60;
   return m === 0 ? `${h} 小时` : `${h} 小时 ${m} 分`;
+}
+
+/** 新的一段要不要并进上一行：同文字、且紧接着（60 秒内） */
+function shouldMergeLast(lastEntry, lastEndMs, newStartMs, newText) {
+  if (!lastEntry || lastEntry.kind !== 'time') return false;
+  if (lastEntry.text !== newText) return false;
+  if (lastEntry.endMin > 1440) return false; // 跨零点的不碰
+  if (lastEndMs == null) return false;
+  return Math.abs(newStartMs - lastEndMs) <= 60000;
+}
+
+/** 结算一段：够长才写成一行；tooShort 说明这段不算 */
+function finishSegment(run, now, minMs) {
+  if (!run || !run.start) return { written: null, tooShort: true };
+  const elapsed = now - run.start;
+  if (elapsed < minMs) return { written: null, tooShort: true };
+  return { written: { start: run.start, end: now, text: run.name }, tooShort: false };
 }
 
 /** 在「河流」小节末尾插一行；小节不存在就补在文件最后 */
@@ -88,7 +114,8 @@ function parseSection(content, word) {
   for (let i = start + 1; i < lines.length; i++) {
     if (isHeading(lines[i])) break;
     const raw = lines[i];
-    const m = raw.match(ENTRY_RE);
+    const norm = normalizeWidths(raw);
+    const m = norm.match(ENTRY_RE);
     if (m) {
       const sm = Number(m[2]) * 60 + Number(m[3]);
       let em = Number(m[4]) * 60 + Number(m[5]);
@@ -118,7 +145,7 @@ function msToTimeStr(ms) {
 class RiverLogPlugin extends Plugin {
   async onload() {
     await this.loadSettings();
-    this.lastUndo = null;
+    this.undoStack = [];
     this.lastWriteError = null;
 
     this.registerView(VIEW_TYPE, (leaf) => new RiverPanelView(leaf, this));
@@ -223,6 +250,7 @@ class RiverLogPlugin extends Plugin {
     if (run && run.name === text) return; // 同一件事，接着跑
 
     const prev = run ? JSON.parse(JSON.stringify(run)) : null;
+    const minMs = this.settings.minSeconds * 1000;
     const make = (startMs) => ({
       name: text,
       color: colorForEntry(text),
@@ -232,17 +260,18 @@ class RiverLogPlugin extends Plugin {
 
     let pending = null;
     if (run) {
-      const elapsed = now - run.start;
-      if (elapsed >= this.settings.minSeconds * 1000) {
-        pending = { start: run.start, end: now, text: run.name };
-        this.settings.running = make(now);
-      } else {
+      const done = finishSegment(run, now, minMs);
+      if (done.tooShort) {
         // 打错/点错：这么短不算一段，并进新的
         this.settings.running = make(run.start);
+      } else {
+        pending = done.written;
+        this.settings.running = make(now);
       }
     } else {
       this.settings.running = make(now);
     }
+    this.settings.paused = null; // 开始新的，暂停状态作废
 
     // 界面先动，再落盘
     await this.saveSettings();
@@ -264,37 +293,103 @@ class RiverLogPlugin extends Plugin {
 
   async stopCurrent() {
     const run = this.settings.running;
+    if (!run) {
+      if (this.settings.paused) { // 暂停中结束，就是不继续了
+        this.settings.paused = null;
+        await this.saveSettings();
+        this.refreshPanels();
+      }
+      return;
+    }
+    const now = Date.now();
+    const prev = JSON.parse(JSON.stringify(run));
+    const done = finishSegment(run, now, this.settings.minSeconds * 1000);
+
+    this.settings.running = null;
+    await this.saveSettings();
+    this.refreshPanels();
+
+    if (done.tooShort) {
+      new Notice(`${run.name} 太短，没记`);
+      this.refreshPanels();
+      return;
+    }
+
+    const { start, end, text } = done.written;
+    await this.writeLine(start, end, text, todayKey());
+    const line = `- @${fmtHM(start)}-${fmtHM(end)}  ${text}`;
+    this.pushUndo('结束这一段', async () => {
+      this.settings.running = prev;
+      await this.saveSettings();
+      await this.removeLine(line);
+      this.refreshPanels();
+    });
+    new Notice(`已记 ${text} · ${fmtDuration(end - start)}`);
+    this.refreshPanels();
+  }
+
+  /** 暂停：把已经跑的那段结算掉，记下名字等以后继续 */
+  async pauseCurrent() {
+    const run = this.settings.running;
     if (!run) return;
     const now = Date.now();
-    const elapsed = now - run.start;
     const prev = JSON.parse(JSON.stringify(run));
-    let line = null;
-
-    if (elapsed >= this.settings.minSeconds * 1000) {
-      this.settings.running = null;
-      await this.saveSettings();
-      this.refreshPanels();
-      await this.writeLine(run.start, now, run.name, todayKey());
-      line = `- @${fmtHM(run.start)}-${fmtHM(now)}  ${run.name}`;
-      this.pushUndo('结束这一段', async () => {
-        this.settings.running = prev;
-        await this.saveSettings();
-        await this.removeLine(line);
-        this.refreshPanels();
-      });
-      new Notice(`已记 ${run.name} · ${fmtDuration(elapsed)}`);
-    } else {
-      this.settings.running = null;
-      await this.saveSettings();
+    const done = finishSegment(run, now, this.settings.minSeconds * 1000);
+    if (done.tooShort) {
+      new Notice('太短，先不记');
+      return;
     }
+    const { start, end, text } = done.written;
+    this.settings.running = null;
+    this.settings.paused = { name: run.name, color: run.color, date: moment(now).format('YYYY-MM-DD') };
+    await this.saveSettings();
+    this.refreshPanels();
+    await this.writeLine(start, end, text, todayKey());
+    const line = `- @${fmtHM(start)}-${fmtHM(end)}  ${text}`;
+    this.pushUndo('暂停这一段', async () => {
+      this.settings.running = prev;
+      this.settings.paused = null;
+      await this.saveSettings();
+      await this.removeLine(line);
+      this.refreshPanels();
+    });
+    new Notice(`已暂停 ${text} · 记了 ${fmtDuration(end - start)}`);
+    this.refreshPanels();
+  }
+
+  /** 继续：从暂停的东西重新开一段 */
+  async resumePaused() {
+    const p = this.settings.paused;
+    if (!p) return;
+    const now = Date.now();
+    this.settings.paused = null;
+    this.settings.running = {
+      name: p.name,
+      color: p.color || colorForEntry(p.name),
+      start: now,
+      date: moment(now).format('YYYY-MM-DD')
+    };
+    await this.saveSettings();
     this.refreshPanels();
   }
 
   async recover() {
+    const paused = this.settings.paused;
+    if (paused && paused.date && paused.date !== todayKey()) {
+      this.settings.paused = null;
+      await this.saveSettings();
+      new Notice('跨天了，昨天暂停的那段不继续了');
+    }
+
     const run = this.settings.running;
     if (!run || !run.start) return;
     const runDate = run.date || moment(run.start).format('YYYY-MM-DD');
-    if (runDate === todayKey()) return; // 还是今天，继续跑
+    if (runDate === todayKey()) {
+      if (Date.now() - run.start > 6 * 3600 * 1000) {
+        new StaleSessionModal(this.app, this, run).open();
+      }
+      return;
+    }
 
     const endOfDay = moment(runDate, 'YYYY-MM-DD').endOf('day').valueOf();
     const end = Math.min(endOfDay, Date.now());
@@ -306,17 +401,31 @@ class RiverLogPlugin extends Plugin {
     new Notice(`跨天了，${runDate} 的「${run.name}」截到 23:59 记上`);
   }
 
+  /** 超时那段按指定时间收尾 */
+  async finishStale(run, endMs) {
+    const start = run.start;
+    const end = Math.max(start + 1000, Math.min(endMs || Date.now(), Date.now()));
+    this.settings.running = null;
+    await this.saveSettings();
+    if (end - start >= this.settings.minSeconds * 1000) {
+      await this.writeLine(start, end, run.name, moment(start).format('YYYY-MM-DD'));
+    }
+    new Notice(`已记 ${run.name} ${fmtHM(start)}–${fmtHM(end)}`);
+    this.refreshPanels();
+  }
+
   /* ----- 撤销 ----- */
 
   pushUndo(label, fn) {
-    this.lastUndo = { label, fn };
+    if (!Array.isArray(this.undoStack)) this.undoStack = [];
+    this.undoStack.unshift({ label, fn });
+    if (this.undoStack.length > 10) this.undoStack.length = 10;
     this.refreshPanels();
   }
 
   async undo() {
-    if (!this.lastUndo) { new Notice('没有可撤销的'); return; }
-    const u = this.lastUndo;
-    this.lastUndo = null;
+    if (!this.undoStack || !this.undoStack.length) { new Notice('没有可撤销的'); return; }
+    const u = this.undoStack.shift();
     try {
       await u.fn();
       new Notice(`撤销：${u.label}`);
@@ -324,6 +433,7 @@ class RiverLogPlugin extends Plugin {
       console.error('[time-river] undo failed', e);
       new Notice('撤销没成');
     }
+    this.refreshPanels();
   }
 
   /* ----- 文件读写 ----- */
@@ -398,6 +508,20 @@ class RiverLogPlugin extends Plugin {
     const line = `- @${fmtHM(startMs)}-${fmtHM(endMs)}  ${text}`;
     try {
       const { file, fresh } = await this.ensureDailyFile(date);
+      if (!fresh) {
+        const content = await this.app.vault.read(file);
+        const timed = parseSection(content, this.settings.sectionWord).filter((e) => e.kind === 'time');
+        const last = timed.length ? timed[timed.length - 1] : null;
+        const base = moment(date, 'YYYY-MM-DD').startOf('day').valueOf();
+        const lastEndMs = last ? base + last.endMin * 60000 : null;
+        if (shouldMergeLast(last, lastEndMs, startMs, text)) {
+          const merged = `- @${fmtHM(base + last.startMin * 60000)}-${fmtHM(endMs)}  ${text}`;
+          if (await this.replaceLineIn(file, last.raw, merged)) {
+            this.lastWriteError = null;
+            return;
+          }
+        }
+      }
       await this.appendToSection(file, line, fresh);
       const back = await this.app.vault.read(file);
       if (!back.includes(line)) throw new Error('写进去了但读回来没这行');
@@ -411,8 +535,7 @@ class RiverLogPlugin extends Plugin {
   }
 
   /** 按原始整行替换，找不到就放弃（不瞎改） */
-  async replaceLine(oldRaw, newRaw) {
-    const file = this.app.vault.getAbstractFileByPath(this.datePath(todayKey()));
+  async replaceLineIn(file, oldRaw, newRaw) {
     if (!file) return false;
     let ok = false;
     await this.processFile(file, (content) => {
@@ -424,6 +547,11 @@ class RiverLogPlugin extends Plugin {
       return lines.join('\n');
     });
     return ok;
+  }
+
+  async replaceLine(oldRaw, newRaw) {
+    const file = this.app.vault.getAbstractFileByPath(this.datePath(todayKey()));
+    return this.replaceLineIn(file, oldRaw, newRaw);
   }
 
   async removeLine(raw) {
@@ -570,7 +698,7 @@ class RiverLogPlugin extends Plugin {
     const totalMs = timed.reduce((a, e) => a + (e.endMin - e.startMin) * 60000, 0);
     let firstMin = null;
     if (timed.length) firstMin = timed.reduce((a, e) => Math.min(a, e.startMin), 1440);
-    return { run, entries, gap, now, totalMs, firstMin };
+    return { run, paused: this.settings.paused || null, entries, gap, now, totalMs, firstMin };
   }
 
   async openTodayNote(app) {
@@ -765,7 +893,8 @@ async function renderRiverUI(container, plugin, opts) {
 
   /* 当前活动大卡 */
   const run = status.run;
-  const cur = container.createDiv({ cls: 'river-cur' + (run ? '' : ' is-idle') });
+  const paused = status.paused;
+  const cur = container.createDiv({ cls: 'river-cur' + (run || paused ? '' : ' is-idle') });
   if (run) {
     const color = run.color || '#64748b';
     cur.style.background = `linear-gradient(135deg, ${color}, ${darken(color, 0.34)})`;
@@ -775,11 +904,28 @@ async function renderRiverUI(container, plugin, opts) {
     cur.createDiv({ cls: 'river-timer', text: fmtClock(status.now - run.start) });
     const bot = cur.createDiv({ cls: 'river-cur-bot' });
     bot.createSpan({ text: `${fmtHM(run.start)} 开始` });
-    const stop = bot.createEl('button', { cls: 'river-stop', text: '结束' });
+    const btns = bot.createDiv({ cls: 'river-cur-btns' });
+    const pauseBtn = btns.createEl('button', { cls: 'river-stop is-ghost', text: '暂停' });
+    pauseBtn.onclick = async (e) => { e.stopPropagation(); await plugin.pauseCurrent(); };
+    const stop = btns.createEl('button', { cls: 'river-stop', text: '结束' });
     stop.onclick = async (e) => { e.stopPropagation(); await plugin.stopCurrent(); };
     if (status.now - run.start > 6 * 3600 * 1000) {
       cur.createDiv({ cls: 'river-cur-warn', text: '跑了半天，是不是忘了点下一件事' });
     }
+  } else if (paused) {
+    const color = paused.color || '#64748b';
+    cur.style.background = `linear-gradient(135deg, ${color}, ${darken(color, 0.34)})`;
+    const top = cur.createDiv({ cls: 'river-cur-top' });
+    top.createSpan({ cls: 'river-cur-ic', text: '⏸' });
+    top.createSpan({ text: `${paused.name} · 已暂停` });
+    cur.createDiv({ cls: 'river-timer', text: '还要继续吗' });
+    const bot = cur.createDiv({ cls: 'river-cur-bot' });
+    bot.createSpan({ text: '暂停前那段已经记上了' });
+    const btns = bot.createDiv({ cls: 'river-cur-btns' });
+    const resume = btns.createEl('button', { cls: 'river-stop', text: '继续' });
+    resume.onclick = async (e) => { e.stopPropagation(); await plugin.resumePaused(); };
+    const drop = btns.createEl('button', { cls: 'river-stop is-ghost', text: '算了' });
+    drop.onclick = async (e) => { e.stopPropagation(); await plugin.stopCurrent(); };
   } else {
     const lastSeg = segs.length ? segs[segs.length - 1] : null;
     const top = cur.createDiv({ cls: 'river-cur-top' });
@@ -873,8 +1019,8 @@ async function renderRiverUI(container, plugin, opts) {
   const foot = container.createDiv({ cls: 'river-foot' });
   const bAdd = foot.createEl('button', { cls: 'is-primary', text: '＋ 补一段' });
   bAdd.onclick = () => plugin.openAddModal('');
-  if (plugin.lastUndo) {
-    const bUndo = foot.createEl('button', { text: '撤销' });
+  if (plugin.undoStack && plugin.undoStack.length) {
+    const bUndo = foot.createEl('button', { text: `撤销（还剩 ${plugin.undoStack.length} 步）` });
     bUndo.onclick = () => plugin.undo();
   }
   const bNote = foot.createEl('button', { text: '打开日记' });
@@ -1152,6 +1298,47 @@ class QuickStartModal extends Modal {
   onClose() { this.contentEl.empty(); }
 }
 
+/* ---------------- 弹窗：跑了半天的还在跑 ---------------- */
+
+class StaleSessionModal extends Modal {
+  constructor(app, plugin, run) {
+    super(app);
+    this.plugin = plugin;
+    this.run = run;
+  }
+
+  onOpen() {
+    const { contentEl } = this;
+    contentEl.addClass('river-entry-modal');
+    contentEl.createEl('h3', { text: '这段还在跑' });
+    contentEl.createDiv({
+      cls: 'river-modal-range',
+      text: `「${this.run.name}」从 ${fmtHM(this.run.start)} 跑到刚才，已经 ${fmtDuration(Date.now() - this.run.start)}`
+    });
+    contentEl.createDiv({ cls: 'river-times-sep', text: '是忘了切下一件事吗？' });
+
+    const row = contentEl.createDiv({ cls: 'river-times' });
+    row.createSpan({ cls: 'river-times-sep', text: '结束在' });
+    const input = row.createEl('input', { type: 'time', cls: 'river-time-input' });
+    input.value = msToTimeStr(Date.now());
+
+    const actions = contentEl.createDiv({ cls: 'river-modal-actions' });
+    const keep = actions.createEl('button', { text: '继续跑' });
+    const stopAt = actions.createEl('button', { text: '按上面的时间' });
+    const stopNow = actions.createEl('button', { cls: 'mod-cta', text: '结束在现在' });
+
+    keep.onclick = () => this.close();
+    stopNow.onclick = async () => { this.close(); await this.plugin.finishStale(this.run, Date.now()); };
+    stopAt.onclick = async () => {
+      const t = timeStrToMs(input.value, todayKey());
+      this.close();
+      await this.plugin.finishStale(this.run, t == null ? Date.now() : t);
+    };
+  }
+
+  onClose() { this.contentEl.empty(); }
+}
+
 /* ---------------- 设置 ---------------- */
 
 class RiverSettingTab extends PluginSettingTab {
@@ -1223,5 +1410,21 @@ class RiverSettingTab extends PluginSettingTab {
     hint.createEl('p', { text: '补一段过去的时间：obsidian://time-river?do=start&name=健身&minutes=20' });
   }
 }
+
+/* 给测试用的内部函数；插件本身不依赖它 */
+RiverLogPlugin.__internals = {
+  ENTRY_RE,
+  normalizeWidths,
+  parseSection,
+  insertIntoSection,
+  finishSegment,
+  shouldMergeLast,
+  colorForEntry,
+  collectSegments,
+  statsOf,
+  fmtDuration,
+  fmtClock,
+  fmtDurMin
+};
 
 module.exports = RiverLogPlugin;

@@ -21,7 +21,9 @@ if you ever uninstall the plugin, the notes are still readable and editable.
 - **Type to start.** No preset categories. Whatever you type becomes the activity name.
 - **Automatic gap detection.** When there's an unrecorded stretch, the panel shows it;
   one tap opens a form to fill it in.
-- **Editable timeline.** Every entry can be retimed, renamed, or deleted. Undo is one tap away.
+- **Editable timeline.** Every entry can be retimed, renamed, or deleted, with up to 10 steps of undo.
+- **Pause and resume.** Pause closes the segment you've already done and keeps the name on deck; resuming starts a fresh segment, so paused time never inflates your total.
+- **Forgiving parser.** `@ 19:20 - 19:50`, full-width colons (`19：20`), em dashes, and `-@8:54-9:15` are all understood. New lines are always written back in the canonical `@H:mm-H:mm` form, so editing an old line normalizes it once.
 - **Report view.** A 24-hour colored timeline plus a donut chart of where the day went.
 - **No categories, no setup.** Colors are derived from the text itself: the same words
   always get the same color, different words usually get different ones. Nothing to
@@ -99,7 +101,9 @@ MIT — see [LICENSE](LICENSE).
 
 - 没有预设分类，你打什么就是什么
 - 忘了切换会提示空档，点一下就能补
-- 每条都能改时间、改文字、删掉，删了能撤销
+- 每条都能改时间、改文字、删掉，撤销最多退 10 步
+- 能暂停：暂停先把已经做完的那段记上，继续时另起一段，暂停的时间不算进总时长
+- 手写格式很宽松（带空格、全角冒号、长破折号都认），但新写的行统一成 `@H:mm-H:mm`
 - 报表页有 24 小时时间轴和环形图
 - 颜色由文字本身算出来，同一个词永远同一个色，不用配任何词表
 - 日记里写 ` ```river ` 可以内嵌面板
