@@ -1,6 +1,6 @@
 {
   "name": "obsidian-time-river",
-  "version": "0.6.3",
+  "version": "0.6.4",
   "private": true,
   "description": "A one-tap time tracker for your daily note",
   "scripts": {

@@ -53,6 +53,12 @@ function normalizeWidths(str) {
 
 function pad2(n) { return String(n).padStart(2, '0'); }
 
+/** 跨天记到别的日记时，在提示里点明是哪天 */
+function otherDayHint(startMs) {
+  const d = moment(startMs).format('YYYY-MM-DD');
+  return d === todayKey() ? '' : `（记到 ${moment(startMs).format('M月D日')}）`;
+}
+
 function fmtDuration(ms) {
   const min = Math.floor(Math.max(0, ms) / 60000);
   if (min < 1) return '不到 1 分钟';
@@ -162,7 +168,7 @@ class RiverLogPlugin extends Plugin {
     this.registerObsidianProtocolHandler(PROTOCOL, (params) => this.handleUri(params));
 
     this.addSettingTab(new RiverSettingTab(this.app, this));
-    this.registerInterval(window.setInterval(() => this.refreshPanels(), 20000));
+    this.registerInterval(window.setInterval(() => this.refreshPanels(), 60000));
     this.app.workspace.onLayoutReady(() => this.recover());
   }
 
@@ -272,15 +278,16 @@ class RiverLogPlugin extends Plugin {
     this.refreshPanels();
 
     if (pending) {
-      await this.writeLine(pending.start, pending.end, pending.text, todayKey());
+      await this.writeLine(pending.start, pending.end, pending.text);
       const line = `- @${fmtHM(pending.start)}-${fmtHM(pending.end)}  ${pending.text}`;
+      const dayKey = moment(pending.start).format('YYYY-MM-DD');
       this.pushUndo(`切到「${text}」`, async () => {
         this.settings.running = prev;
         await this.saveSettings();
-        await this.removeLine(line);
+        await this.removeLine(line, dayKey);
         this.refreshPanels();
       });
-      new Notice(`已记 ${pending.text} · ${fmtDuration(pending.end - pending.start)}`);
+      new Notice(`已记 ${pending.text} · ${fmtDuration(pending.end - pending.start)}${otherDayHint(pending.start)}`);
       this.refreshPanels();
     }
   }
@@ -310,15 +317,16 @@ class RiverLogPlugin extends Plugin {
     }
 
     const { start, end, text } = done.written;
-    await this.writeLine(start, end, text, todayKey());
+    await this.writeLine(start, end, text);
     const line = `- @${fmtHM(start)}-${fmtHM(end)}  ${text}`;
+    const dayKey = moment(start).format('YYYY-MM-DD');
     this.pushUndo('结束这一段', async () => {
       this.settings.running = prev;
       await this.saveSettings();
-      await this.removeLine(line);
+      await this.removeLine(line, dayKey);
       this.refreshPanels();
     });
-    new Notice(`已记 ${text} · ${fmtDuration(end - start)}`);
+    new Notice(`已记 ${text} · ${fmtDuration(end - start)}${otherDayHint(start)}`);
     this.refreshPanels();
   }
 
@@ -338,16 +346,17 @@ class RiverLogPlugin extends Plugin {
     this.settings.paused = { name: run.name, color: run.color, date: moment(now).format('YYYY-MM-DD') };
     await this.saveSettings();
     this.refreshPanels();
-    await this.writeLine(start, end, text, todayKey());
+    await this.writeLine(start, end, text);
     const line = `- @${fmtHM(start)}-${fmtHM(end)}  ${text}`;
+    const dayKey = moment(start).format('YYYY-MM-DD');
     this.pushUndo('暂停这一段', async () => {
       this.settings.running = prev;
       this.settings.paused = null;
       await this.saveSettings();
-      await this.removeLine(line);
+      await this.removeLine(line, dayKey);
       this.refreshPanels();
     });
-    new Notice(`已暂停 ${text} · 记了 ${fmtDuration(end - start)}`);
+    new Notice(`已暂停 ${text} · 记了 ${fmtDuration(end - start)}${otherDayHint(start)}`);
     this.refreshPanels();
   }
 
@@ -498,7 +507,8 @@ class RiverLogPlugin extends Plugin {
 
   async writeLine(startMs, endMs, text, dateStr) {
     if (endMs <= startMs) return;
-    const date = dateStr || todayKey();
+    // 行属于「它开始的那一天」：23:50 开始、00:30 结束，要写进昨天
+    const date = dateStr || moment(startMs).format('YYYY-MM-DD');
     const line = `- @${fmtHM(startMs)}-${fmtHM(endMs)}  ${text}`;
     try {
       const { file, fresh } = await this.ensureDailyFile(date);
@@ -534,8 +544,8 @@ class RiverLogPlugin extends Plugin {
     return this.replaceLineIn(file, oldRaw, newRaw);
   }
 
-  async removeLine(raw) {
-    const file = this.app.vault.getAbstractFileByPath(this.datePath(todayKey()));
+  async removeLine(raw, dateStr) {
+    const file = this.app.vault.getAbstractFileByPath(this.datePath(dateStr || todayKey()));
     if (!file) return false;
     let ok = false;
     await this.processFile(file, (content) => {
@@ -822,6 +832,7 @@ async function renderRiverUI(container, plugin, opts) {
   if (active && container.contains(active) && /^(INPUT|TEXTAREA)$/.test(active.tagName)) return;
 
   const status = await plugin.buildStatus();
+  const prevScroll = container.scrollTop || 0;
   container.empty();
   container.addClass('river-view');
   if (compact) container.addClass('is-compact');
@@ -919,6 +930,8 @@ async function renderRiverUI(container, plugin, opts) {
       bot.createSpan({ text: `上一段 ${hmFromMin(lastSeg.end)} 结束 · 已过 ${fmtDurMin(gapMin)}` });
     }
   }
+
+  if (prevScroll) container.scrollTop = prevScroll;
 
   /* 输入框：直接打字，回车就开始 / 切换 */
   const entryRow = container.createDiv({ cls: 'river-entry' });
