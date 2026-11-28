@@ -1,0 +1,9 @@
+# 插件运行数据（里面有你的日记路径、正在跑的记录）—— 绝对不要提交
+data.json
+*.log
+
+# 系统垃圾
+.DS_Store
+Thumbs.db
+node_modules/
+*.zip

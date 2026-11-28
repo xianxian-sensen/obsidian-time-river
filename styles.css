@@ -1,0 +1,519 @@
+/* ============ 河流打点 v0.3 · 仿 aTimeLogger ============ */
+
+.river-view {
+  padding: 4px 2px 16px;
+  color: var(--text-normal);
+  font-size: 15px;
+}
+
+/* ---- 分段控件 ---- */
+.river-seg {
+  display: flex;
+  background: var(--background-secondary);
+  border-radius: 11px;
+  padding: 3px;
+  margin-bottom: 14px;
+}
+
+.river-seg button {
+  flex: 1;
+  border: 0;
+  background: transparent;
+  color: var(--text-muted);
+  font-family: inherit;
+  font-size: 13.5px;
+  font-weight: 600;
+  padding: 7px 0;
+  border-radius: 8px;
+  cursor: pointer;
+  box-shadow: none;
+  height: auto;
+}
+
+.river-seg button.is-on {
+  background: var(--background-primary);
+  color: var(--text-normal);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.10);
+}
+
+/* ---- 日期行 ---- */
+.river-datebar {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  margin: 2px 2px 10px;
+}
+
+.river-date { font-size: 15px; font-weight: 650; }
+.river-date .river-wd { color: var(--text-muted); font-weight: 500; margin-left: 6px; font-size: 13px; }
+
+.river-total { font-size: 13px; color: var(--text-muted); font-variant-numeric: tabular-nums; }
+.river-total b {
+  color: var(--text-normal);
+  font-size: 17px;
+  font-weight: 650;
+  letter-spacing: -0.3px;
+}
+
+/* ---- 当前活动大卡 ---- */
+.river-cur {
+  position: relative;
+  border-radius: 18px;
+  padding: 14px 16px 13px;
+  color: #fff;
+  margin-bottom: 14px;
+  overflow: hidden;
+  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.16);
+}
+
+.river-cur::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(120% 90% at 100% 0%, rgba(255, 255, 255, 0.18), transparent 60%);
+  pointer-events: none;
+}
+
+.river-cur-top {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 15.5px;
+  font-weight: 650;
+}
+
+.river-cur-ic { font-size: 18px; }
+
+.river-timer {
+  font-size: 46px;
+  font-weight: 250;
+  line-height: 1.08;
+  letter-spacing: -1.6px;
+  font-variant-numeric: tabular-nums;
+  margin: 2px 0 4px;
+}
+
+.river-cur-bot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 12.5px;
+  opacity: 0.9;
+}
+
+.river-stop {
+  border: 1px solid rgba(255, 255, 255, 0.5);
+  background: rgba(255, 255, 255, 0.2);
+  color: #fff;
+  border-radius: 999px;
+  padding: 6px 18px;
+  font-size: 13px;
+  font-weight: 650;
+  font-family: inherit;
+  cursor: pointer;
+  height: auto;
+  box-shadow: none;
+}
+
+.river-cur.is-idle {
+  background: var(--background-secondary) !important;
+  color: var(--text-normal);
+  box-shadow: none;
+}
+
+.river-cur.is-idle {
+  padding: 10px 14px;
+}
+
+.river-cur.is-idle .river-timer {
+  font-size: 22px;
+  font-weight: 600;
+  letter-spacing: -0.5px;
+}
+
+.river-cur.is-idle .river-cur-ic { opacity: 0.5; }
+.river-cur.is-idle .river-cur-bot { opacity: 0.62; }
+
+.river-cur-warn {
+  font-size: 12px;
+  margin-top: 6px;
+  opacity: 0.75;
+}
+
+/* ---- 输入行：自己打字 ---- */
+.river-entry {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 14px;
+}
+
+.river-input {
+  flex: 1;
+  min-width: 0;
+  font-size: 15px;
+  padding: 11px 13px;
+  border-radius: 12px;
+  border: 1px solid var(--background-modifier-border);
+  background: var(--background-secondary);
+  color: var(--text-normal);
+  font-family: inherit;
+}
+
+.river-input:focus {
+  border-color: var(--text-accent);
+  background: var(--background-primary);
+  outline: none;
+}
+
+.river-go {
+  flex: 0 0 auto;
+  padding: 0 18px;
+  border-radius: 12px;
+  border: 0;
+  background: var(--text-normal);
+  color: var(--background-primary);
+  font-size: 14px;
+  font-weight: 700;
+  font-family: inherit;
+  cursor: pointer;
+  height: auto;
+  box-shadow: none;
+}
+
+/* ---- 空档 ---- */
+.river-gap {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  background: repeating-linear-gradient(135deg, rgba(239, 68, 68, 0.10) 0 6px, rgba(239, 68, 68, 0.05) 6px 12px);
+  border: 1px solid rgba(239, 68, 68, 0.25);
+  border-radius: 11px;
+  padding: 9px 12px;
+  margin: 0 0 14px;
+}
+
+.river-gap-text { font-size: 12px; }
+.river-gap-text b { font-variant-numeric: tabular-nums; }
+
+.river-gap-btn {
+  border: 0;
+  border-radius: 8px;
+  background: #ef4444;
+  color: #fff;
+  font-size: 12px;
+  padding: 5px 12px;
+  font-weight: 650;
+  font-family: inherit;
+  cursor: pointer;
+  height: auto;
+  box-shadow: none;
+}
+
+/* ---- 小节标题 ---- */
+.river-sec-title {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--text-faint);
+  letter-spacing: 0.6px;
+  margin: 4px 2px 6px;
+}
+
+/* ---- 记录列表 ---- */
+.river-log {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  padding: 8px 2px;
+  border-bottom: 1px solid var(--background-modifier-border);
+  cursor: pointer;
+  border-radius: 6px;
+}
+
+.river-log:hover { background: var(--background-modifier-hover); }
+.river-log:last-child { border-bottom: 0; }
+
+.river-log-bar {
+  width: 4px;
+  align-self: stretch;
+  min-height: 34px;
+  border-radius: 2px;
+  flex: 0 0 auto;
+}
+
+.river-log-main { flex: 1; min-width: 0; }
+
+.river-log-name {
+  font-size: 13.5px;
+  line-height: 1.35;
+  word-break: break-word;
+}
+
+.river-log-time {
+  font-size: 11px;
+  color: var(--text-faint);
+  font-variant-numeric: tabular-nums;
+  margin-top: 1px;
+}
+
+.river-log-dur {
+  font-size: 12.5px;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.river-empty {
+  font-size: 12.5px;
+  color: var(--text-faint);
+  padding: 10px 2px;
+}
+
+/* ---- 底部 ---- */
+.river-foot { display: flex; gap: 9px; margin-top: 16px; }
+
+.river-foot button {
+  flex: 1;
+  padding: 11px;
+  border-radius: 11px;
+  border: 1px solid var(--background-modifier-border);
+  background: var(--background-secondary);
+  color: var(--text-normal);
+  font-size: 13.5px;
+  font-weight: 600;
+  font-family: inherit;
+  cursor: pointer;
+  height: auto;
+  box-shadow: none;
+}
+
+.river-foot button.is-primary {
+  background: var(--text-normal);
+  color: var(--background-primary);
+  border-color: var(--text-normal);
+}
+
+/* ---- 报表 ---- */
+.river-timeline-wrap { margin: 6px 0 4px; }
+
+.river-timeline {
+  width: 100%;
+  height: 34px;
+  display: block;
+}
+
+.river-axis {
+  display: flex;
+  justify-content: space-between;
+  font-size: 10.5px;
+  color: var(--text-faint);
+  margin-top: 4px;
+  padding: 0 1px;
+}
+
+.river-donut-wrap {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  margin: 16px 2px 8px;
+}
+
+.river-donut { flex: 0 0 auto; }
+
+.river-donut-num {
+  font-size: 15px;
+  font-weight: 700;
+  fill: var(--text-normal);
+}
+
+.river-donut-cap {
+  font-size: 8px;
+  fill: var(--text-faint);
+}
+
+.river-legend {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.river-leg {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12.5px;
+}
+
+.river-leg i {
+  width: 9px;
+  height: 9px;
+  border-radius: 2.5px;
+  flex: 0 0 auto;
+}
+
+.river-leg .river-leg-nm {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-normal);
+}
+
+.river-leg .river-leg-vl {
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* ---- 写入失败红条 ---- */
+.river-err {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  background: rgba(239, 68, 68, 0.12);
+  border: 1px solid rgba(239, 68, 68, 0.4);
+  border-radius: 10px;
+  padding: 8px 12px;
+  margin-bottom: 10px;
+  font-size: 12px;
+  color: var(--text-normal);
+}
+
+.river-err button {
+  border: 0;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 16px;
+  line-height: 1;
+  cursor: pointer;
+  height: auto;
+  box-shadow: none;
+  padding: 0 4px;
+}
+
+/* ---- 内嵌块（日记里的 ```river） ---- */
+.river-block .river-view { padding: 0; }
+
+.river-block {
+  border: 1px solid var(--background-modifier-border);
+  border-radius: 12px;
+  padding: 10px 10px 4px;
+  margin: 6px 0 12px;
+  background: var(--background-primary);
+}
+
+.river-view.is-compact .river-cur { padding: 10px 12px 9px; margin-bottom: 10px; }
+.river-view.is-compact .river-entry { margin-bottom: 8px; }
+.river-view.is-compact .river-input { padding: 9px 11px; font-size: 14px; }
+.river-view.is-compact .river-timer { font-size: 34px; }
+
+.river-mini-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 11.5px;
+  color: var(--text-muted);
+  padding-bottom: 8px;
+}
+
+.river-mini-foot button {
+  font-size: 12px;
+  padding: 3px 10px;
+  border-radius: 7px;
+  border: 1px solid var(--background-modifier-border);
+  background: var(--background-secondary);
+  color: var(--text-normal);
+  font-family: inherit;
+  cursor: pointer;
+  height: auto;
+  box-shadow: none;
+}
+
+/* ---- 弹窗 ---- */
+.river-entry-modal h3 { margin-top: 0; }
+
+.river-times {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.river-time-input {
+  font-size: 15px;
+  padding: 6px 9px;
+  border-radius: 8px;
+  font-variant-numeric: tabular-nums;
+  font-family: inherit;
+}
+
+.river-times-sep { color: var(--text-muted); }
+
+.river-modal-input {
+  width: 100%;
+  font-size: 15px;
+  padding: 9px 11px;
+  margin-bottom: 12px;
+  border-radius: 8px;
+}
+
+.river-modal-actions {
+  display: flex;
+  gap: 8px;
+  justify-content: flex-end;
+}
+
+.river-modal-actions button {
+  padding: 7px 16px;
+  border-radius: 8px;
+  font-family: inherit;
+  cursor: pointer;
+  height: auto;
+}
+
+.river-modal-del {
+  margin-right: auto;
+  color: var(--text-error);
+  background: transparent;
+  border: 1px solid var(--background-modifier-border);
+}
+
+.river-picker-stop {
+  width: 100%;
+  margin-top: 10px;
+  padding: 9px;
+  border-radius: 9px;
+  font-family: inherit;
+  cursor: pointer;
+  height: auto;
+}
+
+/* ---- 设置 ---- */
+.river-settings-textarea {
+  width: 100%;
+  font-family: var(--font-monospace);
+  font-size: 0.85em;
+}
+
+.river-setting-hint {
+  margin-top: 18px;
+  font-size: 0.82em;
+  color: var(--text-muted);
+}
+
+.river-setting-hint p { margin: 4px 0; }
+
+
+/* 手机上 Obsidian 底部有悬浮工具条，别把最后几个按钮压住 */
+body.is-mobile .river-view {
+  padding-bottom: 128px;
+}
+
+.river-input::placeholder {
+  color: var(--text-muted);
+  opacity: 0.75;
+}
