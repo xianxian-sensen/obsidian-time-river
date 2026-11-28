@@ -39,7 +39,7 @@ Install [BRAT](https://github.com/TfTHacker/obsidian42-brat) and add
 `xianxian-sensen/obsidian-time-river` as a beta plugin.
 
 ### From the community plugin store
-*(submitted, pending review)*
+Not submitted yet. If it ever lands there, this section will say so.
 
 ### Manually
 1. Download `main.js`, `manifest.json`, and `styles.css` from the latest release.
