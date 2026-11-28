@@ -889,6 +889,7 @@ async function renderRiverUI(container, plugin, opts) {
     const right = bar.createDiv({ cls: 'river-total' });
     right.createSpan({ text: '今日 ' });
     right.createEl('b', { text: fmtDurMin(totalMin) });
+    container.createDiv({ cls: 'river-quote', text: '时间带走了我的洪水，但我亦为河流' });
   }
 
   /* 当前活动大卡 */
@@ -1026,8 +1027,6 @@ async function renderRiverUI(container, plugin, opts) {
   const bNote = foot.createEl('button', { text: '打开日记' });
   bNote.onclick = () => plugin.openTodayNote(plugin.app);
 
-  /* 一行小字，别抢戏 */
-  container.createDiv({ cls: 'river-quote', text: '时间带走了我的洪水，但我亦为河流' });
 }
 
 function renderReportPane(container, plugin, status, segs, totalMin) {
