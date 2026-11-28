@@ -34,8 +34,12 @@ if you ever uninstall the plugin, the notes are still readable and editable.
 
 ## Install
 
+### Beta (available now)
+Install [BRAT](https://github.com/TfTHacker/obsidian42-brat) and add
+`xianxian-sensen/obsidian-time-river` as a beta plugin.
+
 ### From the community plugin store
-*(pending review)*
+*(submitted, pending review)*
 
 ### Manually
 1. Download `main.js`, `manifest.json`, and `styles.css` from the latest release.
