@@ -59,15 +59,6 @@ function fmtDuration(ms) {
   return m === 0 ? `${h} 小时` : `${h} 小时 ${m} 分`;
 }
 
-/** 新的一段要不要并进上一行：同文字、且紧接着（60 秒内） */
-function shouldMergeLast(lastEntry, lastEndMs, newStartMs, newText) {
-  if (!lastEntry || lastEntry.kind !== 'time') return false;
-  if (lastEntry.text !== newText) return false;
-  if (lastEntry.endMin > 1440) return false; // 跨零点的不碰
-  if (lastEndMs == null) return false;
-  return Math.abs(newStartMs - lastEndMs) <= 60000;
-}
-
 /** 结算一段：够长才写成一行；tooShort 说明这段不算 */
 function finishSegment(run, now, minMs) {
   if (!run || !run.start) return { written: null, tooShort: true };
@@ -508,20 +499,6 @@ class RiverLogPlugin extends Plugin {
     const line = `- @${fmtHM(startMs)}-${fmtHM(endMs)}  ${text}`;
     try {
       const { file, fresh } = await this.ensureDailyFile(date);
-      if (!fresh) {
-        const content = await this.app.vault.read(file);
-        const timed = parseSection(content, this.settings.sectionWord).filter((e) => e.kind === 'time');
-        const last = timed.length ? timed[timed.length - 1] : null;
-        const base = moment(date, 'YYYY-MM-DD').startOf('day').valueOf();
-        const lastEndMs = last ? base + last.endMin * 60000 : null;
-        if (shouldMergeLast(last, lastEndMs, startMs, text)) {
-          const merged = `- @${fmtHM(base + last.startMin * 60000)}-${fmtHM(endMs)}  ${text}`;
-          if (await this.replaceLineIn(file, last.raw, merged)) {
-            this.lastWriteError = null;
-            return;
-          }
-        }
-      }
       await this.appendToSection(file, line, fresh);
       const back = await this.app.vault.read(file);
       if (!back.includes(line)) throw new Error('写进去了但读回来没这行');
@@ -1417,7 +1394,6 @@ RiverLogPlugin.__internals = {
   parseSection,
   insertIntoSection,
   finishSegment,
-  shouldMergeLast,
   colorForEntry,
   collectSegments,
   statsOf,
