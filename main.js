@@ -26,7 +26,6 @@ const DEFAULT_SETTINGS = {
   minSeconds: 60,
   gapMinutes: 20,
   showTodoLink: false,
-  customWords: '',
   uiTab: 'timer',
   running: null // { name, emoji, color, start, date }
 };
@@ -153,11 +152,9 @@ class RiverLogPlugin extends Plugin {
   async loadSettings() {
     const data = (await this.loadData()) || {};
     this.settings = Object.assign({}, DEFAULT_SETTINGS, data);
-    CUSTOM_RULES = parseCustomRules(this.settings.customWords);
   }
 
   async saveSettings() {
-    CUSTOM_RULES = parseCustomRules(this.settings.customWords);
     await this.saveData(this.settings);
   }
 
@@ -621,91 +618,22 @@ function darken(hex, amount) {
 }
 
 /* ---------------- 上色 ----------------
- * 内置词表只放通用词。个人化的词（具体游戏名、具体课程）放在设置的
- * 「自定义词」里：每行 `关键词 #颜色`。这样默认开箱能用，又不会把
- * 某个用户的生活写死在代码里。
+ * 不认词、不绑定任何项目。颜色只由文字本身算出来：
+ * 同一句话永远是同一个颜色，不同的话大概率不同色。
+ * 这样不用维护词表，也不会把某个人的生活写死在代码里。
  */
 
-const COLOR_BY_NAME = {
-  '工作': '#64748b', '学习': '#3b82f6', '娱乐': '#ef4444', '吃饭': '#f97316',
-  '运动': '#22d3ee', '通勤': '#8b5cf6', '睡觉': '#7c3aed', '休息': '#94a3b8',
-  '社交': '#14b8a6'
-};
-
-const BUILTIN_ALIASES = {
-  '工作': ['工作', '上班', '开会', '会议', '写代码', 'coding', '办公', '处理邮件'],
-  '学习': ['学习', '复习', '作业', '刷题', '背单词', '看书', '阅读', '上课', '写论文', '背'],
-  '娱乐': ['娱乐', '游戏', '看视频', '刷手机', '追剧', '看电影', '开黑', '视频', '听歌'],
-  '吃饭': ['吃饭', '午饭', '晚饭', '早餐', '外卖', '食堂', '做饭'],
-  '运动': ['运动', '跑步', '健身', '骑车', '锻炼', '走路'],
-  '通勤': ['通勤', '地铁', '公交', '路上', '开车', '等车'],
-  '睡觉': ['睡觉', '午睡', '起床', '赖床', '睡了'],
-  '休息': ['休息', '发呆', '躺着', '躺', '放松'],
-  '社交': ['聊天', '微信', '电话', '朋友', '聚会', '陪']
-};
-
-const FALLBACK_COLORS = [
-  '#3b82f6', '#ef4444', '#f59e0b', '#14b8a6', '#8b5cf6',
-  '#64748b', '#f97316', '#22d3ee', '#7c3aed', '#94a3b8'
+const PALETTE = [
+  '#3b82f6', '#6366f1', '#8b5cf6', '#14b8a6', '#f59e0b', '#ef4444',
+  '#0ea5e9', '#64748b', '#f97316', '#22d3ee', '#7c3aed', '#94a3b8'
 ];
 
-/** 用户在设置里自己加的词，形如 [{ word: '健身', color: '#22d3ee' }] */
-let CUSTOM_RULES = [];
-
-function parseCustomRules(text) {
-  const out = [];
-  for (const raw of String(text || '').split('\n')) {
-    const line = raw.trim();
-    if (!line) continue;
-    const m = line.match(/^(.*?)\s*#([0-9a-fA-F]{3,8})$/);
-    if (!m) continue;
-    const word = m[1].trim();
-    if (word) out.push({ word, color: `#${m[2]}` });
-  }
-  return out;
-}
-
-function customRulesToText(rules) {
-  return (rules || []).map((r) => `${r.word} ${r.color}`).join('\n');
-}
-
-/** 自由文本 → 一条稳定的颜色：自定义词 > 内置词 > 文字散列 */
 function colorForEntry(text) {
   const t = String(text || '').trim();
   if (!t) return '#94a3b8';
-
-  let bestPos = Infinity;
-  let bestLen = 0;
-
-  // 1. 用户自己定的词，绝对优先
-  let customHit = null;
-  for (const r of CUSTOM_RULES) {
-    const idx = t.indexOf(r.word);
-    if (idx < 0) continue;
-    if (idx < bestPos || (idx === bestPos && r.word.length > bestLen)) {
-      bestPos = idx; bestLen = r.word.length; customHit = r.color;
-    }
-  }
-  if (customHit) return customHit;
-
-  // 2. 内置通用词：先出现的赢，同位置比长度
-  bestPos = Infinity; bestLen = 0;
-  let bestName = null;
-  for (const name of Object.keys(BUILTIN_ALIASES)) {
-    for (const w of BUILTIN_ALIASES[name]) {
-      const idx = t.indexOf(w);
-      if (idx < 0) continue;
-      if (idx < bestPos || (idx === bestPos && w.length > bestLen)) {
-        bestPos = idx; bestLen = w.length; bestName = name;
-      }
-    }
-  }
-  if (bestName && COLOR_BY_NAME[bestName]) return COLOR_BY_NAME[bestName];
-
-  // 3. 谁都不认识 → 按文字散列，同一个词永远同一个色
   let h = 0;
   for (let i = 0; i < t.length; i++) h = (h * 31 + t.charCodeAt(i)) >>> 0;
-  return FALLBACK_COLORS[h % FALLBACK_COLORS.length];
+  return PALETTE[h % PALETTE.length];
 }
 
 function escapeXml(s) {
@@ -1284,23 +1212,9 @@ class RiverSettingTab extends PluginSettingTab {
           }
         }));
 
-    new Setting(containerEl)
-      .setName('自定义词 → 颜色')
-      .setDesc('每行一条，写成「关键词 #颜色」，比如：健身 #22d3ee。你写的词优先于内置词。')
-      .addTextArea((ta) => {
-        ta.setValue(this.plugin.settings.customWords || '');
-        ta.inputEl.rows = 6;
-        ta.inputEl.addClass('river-settings-textarea');
-        ta.onChange(async (v) => {
-          this.plugin.settings.customWords = v;
-          await this.plugin.saveSettings();
-          this.plugin.refreshPanels();
-        });
-      });
 
     const hint = containerEl.createDiv({ cls: 'river-setting-hint' });
     hint.createEl('p', { text: '没有固定选项：面板里直接打字，回车就开始，打新的就切换。' });
-    hint.createEl('p', { text: '颜色自动认，认不出的按文字算一个固定色，同一个词颜色不会变。' });
     hint.createEl('p', { text: '在日记里写一行 ```river 就能直接内嵌这个面板。' });
     hint.createEl('p', { text: '外部一步打点：obsidian://time-river?do=start&name=健身' });
     hint.createEl('p', { text: '补一段过去的时间：obsidian://time-river?do=start&name=健身&minutes=20' });

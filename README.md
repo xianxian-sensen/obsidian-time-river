@@ -23,9 +23,9 @@ if you ever uninstall the plugin, the notes are still readable and editable.
   one tap opens a form to fill it in.
 - **Editable timeline.** Every entry can be retimed, renamed, or deleted. Undo is one tap away.
 - **Report view.** A 24-hour colored timeline plus a donut chart of where the day went.
-- **Auto coloring.** Entries get a stable color based on keywords (`会议` → work,
-  `跑步` → exercise). Unknown text gets a deterministic color, so it never jumps around.
-  You can add your own `keyword #hex` rules in settings.
+- **No categories, no setup.** Colors are derived from the text itself: the same words
+  always get the same color, different words usually get different ones. Nothing to
+  configure, no keyword lists to maintain.
 - **Write-check.** A red banner appears if a write fails, plus a *Test write* command that
   writes and immediately removes a line, so you can verify the pipeline in five seconds.
 - **Embeddable.** Put a ` ```river ` block in any note to get the panel inline.
@@ -61,7 +61,6 @@ Path, date format, and the section keyword are all configurable.
 | Section keyword | Any heading containing this word is treated as the timeline section. |
 | Minimum seconds | Segments shorter than this are not written (switching merges them into the next one). |
 | Gap prompt (minutes) | Show the gap banner when unrecorded time exceeds this. |
-| Custom words → colors | One `keyword #hexcolor` per line; takes priority over built-in keywords. |
 
 ## Commands
 
@@ -98,7 +97,7 @@ MIT — see [LICENSE](LICENSE).
 - 忘了切换会提示空档，点一下就能补
 - 每条都能改时间、改文字、删掉，删了能撤销
 - 报表页有 24 小时时间轴和环形图
-- 颜色按关键词自动认，认不出的按文字固定分配
+- 颜色由文字本身算出来，同一个词永远同一个色，不用配任何词表
 - 日记里写 ` ```river ` 可以内嵌面板
 
 数据全是纯 Markdown，卸载插件也能读。
