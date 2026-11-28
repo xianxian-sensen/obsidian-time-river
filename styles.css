@@ -517,3 +517,16 @@ body.is-mobile .river-view {
   color: var(--text-muted);
   opacity: 0.75;
 }
+
+/* 底部那行小字 */
+.river-quote {
+  margin: 22px 0 4px;
+  text-align: center;
+  font-size: 11.5px;
+  line-height: 1.7;
+  letter-spacing: 0.4px;
+  color: var(--text-faint);
+  font-style: italic;
+  opacity: 0.8;
+  user-select: none;
+}

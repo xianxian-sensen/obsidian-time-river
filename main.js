@@ -879,6 +879,9 @@ async function renderRiverUI(container, plugin, opts) {
   }
   const bNote = foot.createEl('button', { text: '打开日记' });
   bNote.onclick = () => plugin.openTodayNote(plugin.app);
+
+  /* 一行小字，别抢戏 */
+  container.createDiv({ cls: 'river-quote', text: '时间带走了我的洪水，但我亦为河流' });
 }
 
 function renderReportPane(container, plugin, status, segs, totalMin) {
