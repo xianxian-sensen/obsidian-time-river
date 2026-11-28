@@ -47,31 +47,20 @@ git push origin 0.5.0
 
 官方只认 release 里挂的这三个文件，源码本身随便你怎么放。
 
-## 4. 提 PR 进市场
+## 4. 提交到官方目录
 
-1. Fork `obsidianmd/obsidian-releases`
-2. 编辑 `community-plugins.json`，在数组末尾加一条：
+**注意：官方已经不用提 PR 了。** `obsidianmd/obsidian-releases` 现在关闭了 Pull Request（试过，API 直接 404），改成了网站提交。
 
-```json
-{
-  "id": "time-river",
-  "name": "Time River",
-  "author": "你的用户名",
-  "description": "A one-tap time tracker for your daily note, modeled after aTimeLogger.",
-  "repo": "你的用户名/obsidian-time-river"
-}
-```
+1. 打开 [community.obsidian.md](https://community.obsidian.md)，用 Obsidian 账号登录
+2. 在个人资料里绑定 GitHub 账号（用来证明仓库是你的）
+3. 选 Add plugin，仓库填 `xianxian-sensen/obsidian-time-river`
 
-3. 提 PR，标题用 `Add plugin: Time River`
+会自动跑一轮检查，有问题会直接告诉你哪里要改。
 
 ## 5. 审核常见被打回的地方
 
-- **id 跟别人重名**：`time-river` 目前没人用，但如果被打回，改 id 时要同步改 `manifest.json`、文件夹名、`VIEW_TYPE`、`PROTOCOL` 里的字符串。
-- **description 末尾有句号**：官方要求描述不带结尾标点。
-- **minAppVersion 写低了**：现在写 `1.4.0`。用到了 `vault.process`，低的版本没有。
+- **id 重名**：`time-river` 目前没人用；改 id 要同步改 `manifest.json`、`versions.json`、`README`。
+- **description 结尾不能有句号**：已经去掉了。
+- **minAppVersion 写低了**：现在 1.4.0，因为用了 `vault.process`。
 - **发版后忘了改 versions.json**：每次发新版本，加一行 `"新版本号": "minAppVersion"`。
-- **截图**：README 里建议放一张面板截图（手机竖屏最好看），现在还没放。
-
-## 6. 发版之后
-
-改完代码 → 改 `manifest.json` 的 version → 改 `versions.json` → 提交 → 打同号 tag → 推。用户那边 Obsidian 会自动提示更新。
+- **README 没有截图**：建议放一张手机竖屏的面板截图，过审更快。
