@@ -27,6 +27,7 @@ const DEFAULT_SETTINGS = {
   gapMinutes: 20,
   templatePath: '模板/日记.md',
   uiTab: 'timer',
+  historyDay: null,   // 回顾页停在哪一天（'YYYY-MM-DD'，空就是今天）
   running: null, // { name, color, start, date }
   paused: null,  // { name, color } —— 暂停后等继续，前一段已经记掉了
 
@@ -167,6 +168,7 @@ class RiverLogPlugin extends Plugin {
     this.addCommand({ id: 'quick-switch', name: '开始 / 切换（打字）…', callback: () => new QuickStartModal(this.app, this).open() });
     this.addCommand({ id: 'stop-current', name: '结束当前活动', callback: () => this.stopCurrent() });
     this.addCommand({ id: 'pomodoro', name: '番茄钟', callback: () => this.openPomodoro() });
+    this.addCommand({ id: 'history', name: '回顾往日', callback: () => this.openHistory() });
     this.addCommand({ id: 'add-entry', name: '补记一段…', callback: () => this.openAddModal() });
     this.addCommand({ id: 'undo', name: '撤销上一步', callback: () => this.undo() });
     this.addCommand({ id: 'test-write', name: '测试写入（写一行再删掉）', callback: () => this.testWrite() });
@@ -269,6 +271,13 @@ class RiverLogPlugin extends Plugin {
 
   async openPomodoro() {
     this.settings.uiTab = 'pomo';
+    await this.saveSettings();
+    await this.openPanel();
+    this.refreshPanels();
+  }
+
+  async openHistory() {
+    this.settings.uiTab = 'reports';
     await this.saveSettings();
     await this.openPanel();
     this.refreshPanels();
@@ -1114,8 +1123,8 @@ class RiverLogPlugin extends Plugin {
 
   /* ----- 读今天 ----- */
 
-  async readToday() {
-    const day = todayKey();
+  /** 读某一天的河流（只读，不建文件） */
+  async readDay(day) {
     const file = this.app.vault.getAbstractFileByPath(this.datePath(day));
     if (!file) return { entries: [], lastEnd: null };
     let content = '';
@@ -1130,6 +1139,8 @@ class RiverLogPlugin extends Plugin {
     }
     return { entries, lastEnd };
   }
+
+  async readToday() { return this.readDay(todayKey()); }
 
   async buildStatus() {
     const run = this.settings.running;
@@ -1146,6 +1157,51 @@ class RiverLogPlugin extends Plugin {
     let firstMin = null;
     if (timed.length) firstMin = timed.reduce((a, e) => Math.min(a, e.startMin), 1440);
     return { run, paused: this.settings.paused || null, entries, gap, now, totalMs, firstMin };
+  }
+
+  /** 打开某一天的日记；那天没有文件就提示，不新建 */
+  async openDayNote(day, app) {
+    const target = day || todayKey();
+    const file = app.vault.getAbstractFileByPath(this.datePath(target));
+    if (!file) {
+      new Notice(`找不到 ${moment(target, 'YYYY-MM-DD').format('M月D日')} 的日记`);
+      return;
+    }
+    try {
+      const open = app.workspace.getLeavesOfType('markdown')
+        .find((l) => l.view && l.view.file && l.view.file.path === file.path);
+      if (open) { app.workspace.revealLeaf(open); return; }
+      let leaf;
+      try { leaf = app.workspace.getLeaf('tab'); } catch (e) { leaf = app.workspace.getLeaf(true); }
+      await leaf.openFile(file);
+    } catch (e) {
+      console.error('[time-river] openDayNote failed', e);
+      new Notice('打不开那天的日记');
+    }
+  }
+
+  /* ----- 回顾：翻日子 ----- */
+
+  historyDay() {
+    const v = String(this.settings.historyDay || '');
+    return /^\d{4}-\d{2}-\d{2}$/.test(v) ? v : todayKey();
+  }
+
+  async historyStep(delta) {
+    const base = new Date(`${this.historyDay()}T00:00:00`);
+    base.setDate(base.getDate() + (Number(delta) || 0));
+    let day = moment(base).format('YYYY-MM-DD');
+    const today = todayKey();
+    if (day > today) day = today;
+    this.settings.historyDay = day;
+    await this.saveSettings();
+    this.refreshPanels();
+  }
+
+  async historyToday() {
+    this.settings.historyDay = todayKey();
+    await this.saveSettings();
+    this.refreshPanels();
   }
 
   async openTodayNote(app) {
@@ -1358,7 +1414,7 @@ async function renderRiverUI(container, plugin, opts) {
   const totalMin = segs.reduce((a, s) => a + (s.end - s.start), 0);
 
   if (tab === 'reports' && !compact) {
-    renderReportPane(container, plugin, status, segs, totalMin);
+    await renderReportPane(container, plugin);
     return;
   }
 
@@ -1523,24 +1579,9 @@ async function renderRiverUI(container, plugin, opts) {
 
 }
 
-function renderReportPane(container, plugin, status, segs, totalMin) {
-  const bar = container.createDiv({ cls: 'river-datebar' });
-  const d = moment();
-  const left = bar.createDiv({ cls: 'river-date' });
-  left.createSpan({ text: d.format('M月D日') });
-  left.createSpan({ cls: 'river-wd', text: d.format('dddd') });
-  const right = bar.createDiv({ cls: 'river-total' });
-  right.createSpan({ text: '共 ' });
-  right.createEl('b', { text: fmtDurMin(totalMin) });
+/* ---------------- 图表零件（报表 / 回顾共用） ---------------- */
 
-  const pomoToday = plugin.pomoToday();
-  if (pomoToday.n) {
-    const pstat = container.createDiv({ cls: 'river-pomo-stat' });
-    pstat.createSpan({ text: `🍅 今天 ${pomoToday.n} 个番茄 · 专注 ${fmtDurMin(pomoToday.ms / 60000)}` });
-  }
-
-  /* 24 小时时间轴 */
-  container.createDiv({ cls: 'river-sec-title', text: '一条河' });
+function renderTimeline(container, segs) {
   const W = 340, H = 34, TOP = 4, HH = H - 8;
   let rects = '';
   let cursor = 0;
@@ -1571,9 +1612,9 @@ function renderReportPane(container, plugin, status, segs, totalMin) {
   const axis = container.createDiv({ cls: 'river-axis' });
   ['0', '6', '12', '18', '24'].forEach((t) => axis.createSpan({ text: t }));
   wrap.appendChild(axis);
+}
 
-  /* 环形图 */
-  container.createDiv({ cls: 'river-sec-title', text: '都花在哪' });
+function renderDonut(container, segs, totalMin) {
   const stats = statsOf(segs);
   const cx = 56, cy = 56, r = 42, sw = 15;
   const C = 2 * Math.PI * r;
@@ -1605,6 +1646,78 @@ function renderReportPane(container, plugin, status, segs, totalMin) {
     dot.style.background = s.color;
     row.createSpan({ cls: 'river-leg-nm', text: s.name });
     row.createSpan({ cls: 'river-leg-vl', text: fmtDurMin(s.min) });
+  });
+}
+
+/* 报表：今天和往日是同一页，用 ‹ › 翻 */
+async function renderReportPane(container, plugin) {
+  const today = todayKey();
+  const day = plugin.historyDay();
+  const isToday = day === today;
+  const d = moment(day, 'YYYY-MM-DD');
+
+  const { entries } = await plugin.readDay(day);
+  const status = { entries, run: isToday ? plugin.settings.running : null, now: Date.now() };
+  const segs = collectSegments(status);
+  const totalMin = segs.reduce((a, x) => a + (x.end - x.start), 0);
+
+  /* 日期 + 翻页 */
+  const bar = container.createDiv({ cls: 'river-hist-bar' });
+  const prev = bar.createEl('button', { cls: 'river-hist-arrow', text: '‹' });
+  prev.onclick = () => plugin.historyStep(-1);
+  const mid = bar.createDiv({ cls: 'river-hist-day' });
+  mid.createSpan({ text: isToday ? '今天' : d.format('M月D日') });
+  mid.createSpan({ cls: 'river-wd', text: d.format('dddd') });
+  const next = bar.createEl('button', { cls: 'river-hist-arrow', text: '›' });
+  if (isToday) next.addClass('is-off');
+  else next.onclick = () => plugin.historyStep(1);
+
+  const sub = container.createDiv({ cls: 'river-hist-sub' });
+  sub.createSpan({ text: totalMin > 0 ? `共 ${fmtDurMin(totalMin)} · ${segs.length} 段` : '这天的河流是空的' });
+  if (!isToday) {
+    const back = sub.createEl('button', { cls: 'river-hist-today', text: '回到今天' });
+    back.onclick = () => plugin.historyToday();
+  }
+
+  const pomoDay = (plugin.settings.pomoDays || {})[day];
+  if (pomoDay && pomoDay.n) {
+    const pstat = container.createDiv({ cls: 'river-pomo-stat' });
+    pstat.createSpan({ text: `🍅 ${isToday ? '今天' : '那天'} ${pomoDay.n} 个番茄 · 专注 ${fmtDurMin((pomoDay.ms || 0) / 60000)}` });
+  }
+
+  if (!segs.length) {
+    container.createDiv({ cls: 'river-empty', text: '这天的河流是空的' });
+    return;
+  }
+
+  container.createDiv({ cls: 'river-sec-title', text: '一条河' });
+  renderTimeline(container, segs);
+
+  container.createDiv({ cls: 'river-sec-title', text: '都花在哪' });
+  renderDonut(container, segs, totalMin);
+
+  /* 这段是「回顾」带来的那部分：那天的每一段都能点 */
+  container.createDiv({ cls: 'river-sec-title', text: '这段做了什么' });
+  const list = container.createDiv({ cls: 'river-log-list' });
+  entries.slice().reverse().forEach((e) => {
+    if (e.kind !== 'time') {
+      const prow = list.createDiv({ cls: 'river-log is-plain' });
+      const pbar = prow.createDiv({ cls: 'river-log-bar' });
+      pbar.style.background = 'var(--background-modifier-border)';
+      const pmain = prow.createDiv({ cls: 'river-log-main' });
+      pmain.createDiv({ cls: 'river-log-name', text: e.text });
+      return;
+    }
+    const row = list.createDiv({ cls: 'river-log' });
+    const cbar = row.createDiv({ cls: 'river-log-bar' });
+    cbar.style.background = colorForEntry(e.text);
+    const main = row.createDiv({ cls: 'river-log-main' });
+    main.createDiv({ cls: 'river-log-name', text: e.text });
+    main.createDiv({ cls: 'river-log-time', text: `${hmFromMin(e.startMin)}–${hmFromMin(e.endMin % 1440)}` });
+    row.createDiv({ cls: 'river-log-dur', text: fmtDurMin(e.endMin - e.startMin) });
+    row.onclick = () => (isToday
+      ? new EntryModal(plugin.app, plugin, { entry: e }).open()
+      : plugin.openDayNote(day, plugin.app));
   });
 }
 

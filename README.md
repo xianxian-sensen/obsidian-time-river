@@ -33,7 +33,11 @@ if you ever uninstall the plugin, the notes are still readable and editable.
   the phone or leaving Obsidian doesn't drift it. If you're away when a pomodoro ends,
   the segment is closed at its end time instead of when you come back — the gap doesn't
   get counted as work.
-- **Report view.** A 24-hour colored timeline plus a donut chart of where the day went.
+- **Report view, today or any past day.** A 24-hour colored timeline plus a donut chart
+  of where the day went. `‹` `›` walk back through earlier days (and *back to today*
+  jumps home): that day's timeline, the pomodoros you finished, and a list of its
+  segments; tap a row to open that day's note. Reading the past never creates a note or
+  edits old lines, and the day you stopped on is remembered.
 - **No categories, no setup.** Colors are derived from the text itself: the same words
   always get the same color, different words usually get different ones. Nothing to
   configure, no keyword lists to maintain.
@@ -90,6 +94,7 @@ Path, date format, and the section keyword are all configurable.
 - **Start / switch (type)** — quick input without opening the panel
 - **Stop current**
 - **Pomodoro** — opens the focus tab
+- **History** — opens the report tab to walk back through days
 - **Add a past segment**
 - **Undo last action**
 - **Test write** — writes a line and deletes it, to verify the pipeline
@@ -127,7 +132,8 @@ MIT — see [LICENSE](LICENSE).
   点一下选中，长按改掉或删掉，按「＋」再加一个。锁屏或退出 Obsidian 也不会走偏，因为剩余
   时间是按时间戳算的，回来接着走；到点你没回来时，那一段按到点时间收，空档不算进工作。
   结束会响两声、手机震一下
-- 报表页有 24 小时时间轴和环形图
+- 报表页有 24 小时时间轴和环形图，用「‹ ›」一天天往回翻就能看往日：那天的河流、环形图、
+  收掉的番茄和做过的每一段都在，点一行跳到那天的日记（翻旧日子不会新建或改坏旧行）
 - 颜色由文字本身算出来，同一个词永远同一个色，不用配任何词表
 - 日记里写 ` ```river ` 可以内嵌面板
 
