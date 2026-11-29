@@ -28,7 +28,18 @@ const DEFAULT_SETTINGS = {
   templatePath: '模板/日记.md',
   uiTab: 'timer',
   running: null, // { name, color, start, date }
-  paused: null   // { name, color } —— 暂停后等继续，前一段已经记掉了
+  paused: null,  // { name, color } —— 暂停后等继续，前一段已经记掉了
+
+  /* 番茄钟 */
+  pomoPresets: [15, 25, 40, 60], // 常用番茄时间（分钟），长按可改
+  pomoPick: 25,       // 这次选中的常用时间
+  pomoBreak: 5,       // 短休息
+  pomoLong: 15,       // 长休息
+  pomoEvery: 4,       // 几个番茄之后长休息
+  pomoStopRiver: true,// 番茄结束时顺手结束这一段河流
+  pomo: null,         // { phase:'focus'|'break', task, start, end, paused, remainMs, totalMs }
+  pomoDays: {},       // 'YYYY-MM-DD' -> { n: 个数, ms: 专注毫秒 }
+  pomoLog: []         // 番茄流水 [{ date, task, min, start, end }]，只留最近 100 个
 };
 
 /* ---------------- 纯函数 ---------------- */
@@ -155,6 +166,7 @@ class RiverLogPlugin extends Plugin {
     this.addCommand({ id: 'open-panel', name: '打开河流面板', callback: () => this.openPanel() });
     this.addCommand({ id: 'quick-switch', name: '开始 / 切换（打字）…', callback: () => new QuickStartModal(this.app, this).open() });
     this.addCommand({ id: 'stop-current', name: '结束当前活动', callback: () => this.stopCurrent() });
+    this.addCommand({ id: 'pomodoro', name: '番茄钟', callback: () => this.openPomodoro() });
     this.addCommand({ id: 'add-entry', name: '补记一段…', callback: () => this.openAddModal() });
     this.addCommand({ id: 'undo', name: '撤销上一步', callback: () => this.undo() });
     this.addCommand({ id: 'test-write', name: '测试写入（写一行再删掉）', callback: () => this.testWrite() });
@@ -170,7 +182,14 @@ class RiverLogPlugin extends Plugin {
 
     this.addSettingTab(new RiverSettingTab(this.app, this));
     this.registerInterval(window.setInterval(() => this.refreshPanels(), 60000));
-    this.app.workspace.onLayoutReady(() => this.recover());
+    // 番茄钟的到点判断：面板没开也得响
+    this.registerInterval(window.setInterval(() => {
+      try { this.pomoTick(); } catch (e) { console.error('[time-river] pomo tick', e); }
+    }, 1000));
+    this.app.workspace.onLayoutReady(async () => {
+      try { await this.recover(); } catch (e) { console.error('[time-river] recover failed', e); }
+      this._layoutReady = true; // 先让 recover 清掉隔夜状态，再开始判到点
+    });
   }
 
   onunload() {
@@ -207,6 +226,13 @@ class RiverLogPlugin extends Plugin {
         return;
       }
       if (doWhat === 'stop') { await this.stopCurrent(); return; }
+      if (doWhat === 'pomo' || doWhat === 'pomodoro' || doWhat === 'focus') {
+        await this.openPomodoro();
+        const name = (params.name || '').trim();
+        const minutes = Number(params.minutes || params.min || 0);
+        if (name || minutes > 0) await this.pomoStart(name, minutes);
+        return;
+      }
       if (doWhat === 'add' || doWhat === 'gap') {
         await this.openAddModal(params.name || params.text || '');
         return;
@@ -239,6 +265,13 @@ class RiverLogPlugin extends Plugin {
       if (leaf.view && typeof leaf.view.refresh === 'function') leaf.view.refresh();
     }
     // 日记里的 ```river 内嵌块由 Obsidian 在文件变化后自己重绘
+  }
+
+  async openPomodoro() {
+    this.settings.uiTab = 'pomo';
+    await this.saveSettings();
+    await this.openPanel();
+    this.refreshPanels();
   }
 
   /* ----- 打点 ----- */
@@ -293,21 +326,28 @@ class RiverLogPlugin extends Plugin {
     }
   }
 
-  async stopCurrent() {
+  /** endMs 传了就截到那个时间点（番茄到点时人还没回来，别把空隙算进去） */
+  async stopCurrent(endMs, opts) {
+    const fromPomo = !!(opts && opts.fromPomo);
     const run = this.settings.running;
     if (!run) {
       if (this.settings.paused) { // 暂停中结束，就是不继续了
+        const back = this.settings.paused;
         this.settings.paused = null;
+        if (!fromPomo) this.stopLinkedPomo(back.name);
         await this.saveSettings();
         this.refreshPanels();
       }
       return;
     }
     const now = Date.now();
+    const cut = Number(endMs) > 0 ? Math.min(Number(endMs), now) : now;
+    const stopAt = Math.max(run.start + 1000, cut);
     const prev = JSON.parse(JSON.stringify(run));
-    const done = finishSegment(run, now, this.settings.minSeconds * 1000);
+    const done = finishSegment(run, stopAt, this.settings.minSeconds * 1000);
 
     this.settings.running = null;
+    if (!fromPomo) this.stopLinkedPomo(run.name); // 计时页结束了，番茄也别再倒计时
     await this.saveSettings();
     this.refreshPanels();
 
@@ -332,9 +372,10 @@ class RiverLogPlugin extends Plugin {
   }
 
   /** 暂停：把已经跑的那段结算掉，记下名字等以后继续 */
-  async pauseCurrent() {
+  async pauseCurrent(opts) {
     const run = this.settings.running;
     if (!run) return;
+    const fromPomo = !!(opts && opts.fromPomo);
     const now = Date.now();
     const prev = JSON.parse(JSON.stringify(run));
     const done = finishSegment(run, now, this.settings.minSeconds * 1000);
@@ -345,6 +386,7 @@ class RiverLogPlugin extends Plugin {
     const { start, end, text } = done.written;
     this.settings.running = null;
     this.settings.paused = { name: run.name, color: run.color, date: moment(now).format('YYYY-MM-DD') };
+    if (!fromPomo) this.pauseLinkedPomo(run.name); // 计时页暂停了，番茄也停表
     await this.saveSettings();
     this.refreshPanels();
     await this.writeLine(start, end, text);
@@ -362,9 +404,10 @@ class RiverLogPlugin extends Plugin {
   }
 
   /** 继续：从暂停的东西重新开一段 */
-  async resumePaused() {
+  async resumePaused(opts) {
     const p = this.settings.paused;
     if (!p) return;
+    const fromPomo = !!(opts && opts.fromPomo);
     const now = Date.now();
     this.settings.paused = null;
     this.settings.running = {
@@ -373,6 +416,7 @@ class RiverLogPlugin extends Plugin {
       start: now,
       date: moment(now).format('YYYY-MM-DD')
     };
+    if (!fromPomo) this.resumeLinkedPomo(p.name); // 计时页继续了，番茄也接着走
     await this.saveSettings();
     this.refreshPanels();
   }
@@ -385,6 +429,11 @@ class RiverLogPlugin extends Plugin {
       new Notice('跨天了，昨天暂停的那段不继续了');
     }
 
+    // 昨天没收尾的番茄：到点了就替他把计数和那一行收好，别一觉醒来全丢了
+    const pomo = this.settings.pomo;
+    if (pomo && pomo.start && moment(pomo.start).format('YYYY-MM-DD') !== todayKey()) {
+      await this.recoverPomo(pomo);
+    }
     const run = this.settings.running;
     if (!run || !run.start) return;
     const runDate = run.date || moment(run.start).format('YYYY-MM-DD');
@@ -405,6 +454,33 @@ class RiverLogPlugin extends Plugin {
     new Notice(`跨天了，${runDate} 的「${run.name}」截到 23:59 记上`);
   }
 
+  /** 隔夜的番茄：到点了就收下，没到点让它继续跑，暂停的直接作废 */
+  async recoverPomo(pomo) {
+    const startDay = moment(pomo.start).format('YYYY-MM-DD');
+    const pretty = moment(pomo.start).format('M月D日');
+    if (pomo.phase === 'break') {
+      this.settings.pomo = null;
+      await this.saveSettings();
+      return;
+    }
+    if (pomo.paused) {
+      this.settings.pomo = null;
+      await this.saveSettings();
+      new Notice(`跨天了，${pretty}暂停的那个番茄不算了`);
+      return;
+    }
+    if (Date.now() < pomo.end) return; // 跨零点还在跑的那种，让它跑完
+
+    const n = this.countPomo(pomo.totalMs, pomo.task, pomo.start, pomo.end, startDay);
+    const run = this.settings.running;
+    if (this.settings.pomoStopRiver !== false && run && run.name === pomo.task && run.start <= pomo.end) {
+      await this.stopCurrent(pomo.end, { fromPomo: true });
+    }
+    this.settings.pomo = null;
+    await this.saveSettings();
+    new Notice(`🍅 ${pretty}的第 ${n} 个番茄收好了，休息就不补了`);
+  }
+
   /** 超时那段按指定时间收尾 */
   async finishStale(run, endMs) {
     const start = run.start;
@@ -416,6 +492,332 @@ class RiverLogPlugin extends Plugin {
     }
     new Notice(`已记 ${run.name} ${fmtHM(start)}–${fmtHM(end)}`);
     this.refreshPanels();
+  }
+
+  /* ----- 番茄钟 ----- */
+
+  pomoBreakMs() { return Math.max(1, Number(this.settings.pomoBreak) || 5) * 60000; }
+  pomoLongMs() { return Math.max(1, Number(this.settings.pomoLong) || 15) * 60000; }
+
+  /** 这次选中了几分钟：选中的常用时间优先，没了就第一个 */
+  pomoPickedMin() {
+    const presets = normPomoPresets(this.settings.pomoPresets);
+    const pick = normPomoMin(this.settings.pomoPick);
+    if (pick && presets.indexOf(pick) !== -1) return pick;
+    return presets[0] || 25;
+  }
+
+  async setPomoPick(min) {
+    const n = normPomoMin(min);
+    if (!n) return;
+    this.settings.pomoPick = n;
+    await this.saveSettings();
+  }
+
+  /** 加一个常用时长；已经有了就直接选中它 */
+  async addPomoPreset(min) {
+    const n = normPomoMin(min);
+    if (!n) { new Notice('时长得在 1–180 分钟之间'); return false; }
+    const presets = normPomoPresets(this.settings.pomoPresets).slice();
+    if (presets.indexOf(n) === -1) {
+      if (presets.length >= 8) { new Notice('常用时间最多 8 个'); return false; }
+      presets.push(n);
+      this.settings.pomoPresets = presets;
+    }
+    this.settings.pomoPick = n;
+    await this.saveSettings();
+    this.refreshPanels();
+    return true;
+  }
+
+  /** 改第几个常用时长 */
+  async setPomoPreset(index, min) {
+    const n = normPomoMin(min);
+    if (!n) { new Notice('时长得在 1–180 分钟之间'); return false; }
+    const presets = normPomoPresets(this.settings.pomoPresets).slice();
+    if (index < 0 || index >= presets.length) return false;
+    const old = presets[index];
+    presets[index] = n;
+    // 改完去重（比如把 40 改成 25）
+    const dedup = [];
+    for (const v of presets) if (dedup.indexOf(v) === -1) dedup.push(v);
+    this.settings.pomoPresets = dedup;
+    if (this.settings.pomoPick === old || dedup.indexOf(this.settings.pomoPick) === -1) {
+      this.settings.pomoPick = n;
+    }
+    await this.saveSettings();
+    this.refreshPanels();
+    return true;
+  }
+
+  /** 删掉第几个常用时长，至少留一个 */
+  async removePomoPreset(index) {
+    const presets = normPomoPresets(this.settings.pomoPresets).slice();
+    if (presets.length <= 1) { new Notice('至少留一个常用时间'); return false; }
+    if (index < 0 || index >= presets.length) return false;
+    presets.splice(index, 1);
+    this.settings.pomoPresets = presets;
+    if (presets.indexOf(this.settings.pomoPick) === -1) this.settings.pomoPick = presets[0];
+    await this.saveSettings();
+    this.refreshPanels();
+    return true;
+  }
+
+  pomoToday() {
+    const map = this.settings.pomoDays || {};
+    return map[todayKey()] || { n: 0, ms: 0 };
+  }
+
+  /* ---- 番茄和同名河流的联动 ---- */
+
+  /** 当前番茄任务对应的那段河流；设置里关掉联动就永远返回 null */
+  pomoLinkedRun(task) {
+    if (this.settings.pomoStopRiver === false) return null;
+    const run = this.settings.running;
+    return run && run.name === task ? run : null;
+  }
+
+  /** 计时页结束了：同名番茄也别再倒计时 */
+  stopLinkedPomo(name) {
+    const p = this.settings.pomo;
+    if (!p || p.task !== name || this.settings.pomoStopRiver === false) return false;
+    this.settings.pomo = null;
+    return true;
+  }
+
+  /** 计时页暂停了：同名番茄也停表 */
+  pauseLinkedPomo(name) {
+    const p = this.settings.pomo;
+    if (!p || p.task !== name || p.paused || p.phase !== 'focus') return false;
+    if (this.settings.pomoStopRiver === false) return false;
+    p.remainMs = Math.max(0, p.end - Date.now());
+    p.paused = true;
+    return true;
+  }
+
+  /** 计时页继续了：同名番茄也接着走 */
+  resumeLinkedPomo(name) {
+    const p = this.settings.pomo;
+    if (!p || p.task !== name || !p.paused) return false;
+    if (this.settings.pomoStopRiver === false) return false;
+    const left = Math.max(0, p.remainMs || 0);
+    p.paused = false;
+    p.end = Date.now() + left;
+    p.start = p.end - (p.totalMs || left);
+    return true;
+  }
+
+  /** 开一个番茄：名字优先用你打的字，其次用正在跑的那段；minutes 不传就用选中的常用时间 */
+  async pomoStart(task, minutes) {
+    this.primeAudio(); // 趁这次点击把声音通道打开，到点才响得出来
+    const typed = String(task || '').trim();
+    const runName = this.settings.running ? this.settings.running.name : '';
+    const name = typed || runName || '专注';
+    const min = normPomoMin(minutes) || this.pomoPickedMin();
+    const ms = min * 60000;
+
+    // 先把番茄状态挂好，再切河流：中间那次重绘已经是「进行中」，不会先闪一下空闲页
+    const now = Date.now();
+    this.settings.pomo = {
+      phase: 'focus', task: name, lengthMin: min, start: now, end: now + ms,
+      paused: false, remainMs: ms, totalMs: ms
+    };
+
+    if (typed && typed !== runName) await this.startWith(typed);
+    else if (!runName) await this.startWith(name);
+
+    await this.saveSettings();
+    this.refreshPanels();
+  }
+
+  async pomoPause() {
+    const p = this.settings.pomo;
+    if (!p || p.paused) return;
+    // 番茄暂停，河流也停：不然计时页还在偷偷记
+    if (p.phase === 'focus' && this.pomoLinkedRun(p.task)) {
+      await this.pauseCurrent({ fromPomo: true });
+    }
+    p.remainMs = Math.max(0, p.end - Date.now());
+    p.paused = true;
+    await this.saveSettings();
+    this.refreshPanels();
+  }
+
+  async pomoResume() {
+    const p = this.settings.pomo;
+    if (!p || !p.paused) return;
+    const left = Math.max(0, p.remainMs || 0);
+    p.paused = false;
+    p.end = Date.now() + left;
+    p.start = p.end - (p.totalMs || left);
+    await this.saveSettings();
+    // 番茄继续，河流也另起一段（计时页的「继续」）
+    if (p.phase === 'focus' && this.settings.paused && this.settings.paused.name === p.task) {
+      await this.resumePaused({ fromPomo: true });
+    }
+    this.refreshPanels();
+  }
+
+  /** 直接放弃，这个番茄不算数；已经做完的那段河流照样记上 */
+  async pomoStop() {
+    const p = this.settings.pomo;
+    if (!p) return;
+    this.settings.pomo = null;
+    await this.saveSettings();
+    if (p.phase === 'focus' && this.pomoLinkedRun(p.task)) {
+      await this.stopCurrent(undefined, { fromPomo: true });
+    }
+    this.refreshPanels();
+  }
+
+  /** 跳过：专注中 → 先收掉这段河流，再进休息；休息中 → 收起 */
+  async pomoSkip() {
+    const p = this.settings.pomo;
+    if (!p) return;
+    const now = Date.now();
+    if (p.phase === 'focus') {
+      const ms = pomoIsLongBreak(this.pomoToday().n + 1, this.settings.pomoEvery)
+        ? this.pomoLongMs() : this.pomoBreakMs();
+      this.settings.pomo = {
+        phase: 'break', task: p.task, start: now, end: now + ms,
+        paused: false, remainMs: ms, totalMs: ms
+      };
+      await this.saveSettings();
+      if (this.pomoLinkedRun(p.task)) {
+        await this.stopCurrent(undefined, { fromPomo: true });
+      }
+      this.refreshPanels();
+      return;
+    }
+    this.settings.pomo = null;
+    await this.saveSettings();
+    this.refreshPanels();
+  }
+
+  /** 每秒钟看一眼：到点了就把这一阶段收掉 */
+  pomoTick() {
+    if (!this._layoutReady) return;
+    const p = this.settings.pomo;
+    if (!p || p.paused) return;
+    if (Date.now() < p.end) return;
+    this.finishPomoPhase();
+  }
+
+  async finishPomoPhase() {
+    if (this._pomoBusy) return;
+    this._pomoBusy = true;
+    try {
+      const p = this.settings.pomo;
+      if (!p || Date.now() < p.end) return;
+      const now = Date.now();
+      const late = now - p.end;
+
+      if (p.phase === 'focus') {
+        const day = moment(p.start).format('YYYY-MM-DD');
+        const n = this.countPomo(p.totalMs, p.task, p.start, p.end, day);
+        const long = pomoIsLongBreak(n, this.settings.pomoEvery);
+        const brkMs = long ? this.pomoLongMs() : this.pomoBreakMs();
+        this.chime();
+        new Notice(`🍅 第 ${n} 个番茄完成，${long ? '长休息' : '休息'} ${Math.round(brkMs / 60000)} 分钟`);
+
+        // 到点时人可能还没回来：那一段按到点时间收，别把空隙写进日记
+        const run = this.settings.running;
+        if (this.settings.pomoStopRiver !== false && run && run.name === p.task && run.start <= p.end) {
+          await this.stopCurrent(p.end, { fromPomo: true });
+          if (late > 60000) new Notice(`这段按到点时间收的（${Math.round(p.totalMs / 60000)} 分钟）`);
+        }
+
+        if (late > 10 * 60000) {
+          // 过了很久才回来，休息就别补了
+          this.settings.pomo = null;
+          new Notice('这个番茄早就走完了，休息就不补了');
+        } else {
+          this.settings.pomo = {
+            phase: 'break', task: p.task, start: now, end: now + brkMs,
+            paused: false, remainMs: brkMs, totalMs: brkMs
+          };
+        }
+      } else {
+        this.chime();
+        new Notice('休息结束，回来吧');
+        this.settings.pomo = null;
+      }
+      await this.saveSettings();
+    } catch (e) {
+      console.error('[time-river] pomo finish failed', e);
+    } finally {
+      this._pomoBusy = false;
+      this.refreshPanels();
+    }
+  }
+
+  countPomo(ms, task, startMs, endMs, dateStr) {
+    const day = dateStr || todayKey();
+    const map = this.settings.pomoDays || (this.settings.pomoDays = {});
+    const cur = map[day] || { n: 0, ms: 0 };
+    cur.n += 1;
+    cur.ms += Math.max(0, Number(ms) || 0);
+    map[day] = cur;
+    const keys = Object.keys(map).sort();
+    while (keys.length > 90) {
+      const k = keys.shift();
+      if (k && k !== day) delete map[k];
+    }
+
+    // 每个番茄留一条记录，好让「专注」页下面有东西可看
+    const log = Array.isArray(this.settings.pomoLog) ? this.settings.pomoLog : (this.settings.pomoLog = []);
+    log.push({
+      date: day,
+      task: String(task || '').trim(),
+      min: Math.max(1, Math.round((Number(ms) || 0) / 60000)),
+      start: Number(startMs) || Date.now(),
+      end: Number(endMs) || Date.now()
+    });
+    if (log.length > 100) log.splice(0, log.length - 100);
+    return cur.n;
+  }
+
+  pomoLogToday() {
+    const log = Array.isArray(this.settings.pomoLog) ? this.settings.pomoLog : [];
+    const day = todayKey();
+    return log.filter((x) => x && x.date === day).slice(-30);
+  }
+
+  /** 音频通道要在点击时建；到点再建，手机浏览器会拦着不让响 */
+  primeAudio() {
+    try {
+      const Ctx = window.AudioContext || window.webkitAudioContext;
+      if (!Ctx) return;
+      if (!this._audio) this._audio = new Ctx();
+      if (this._audio.state === 'suspended' && this._audio.resume) this._audio.resume();
+    } catch (e) { /* 没声音也能用 */ }
+  }
+
+  /** 一声提示音，外加手机震一下；静音失败就算了 */
+  chime() {
+    try {
+      if (typeof navigator !== 'undefined' && navigator.vibrate) navigator.vibrate([120, 80, 120]);
+    } catch (e) { /* 没有震动就算了 */ }
+    try {
+      this.primeAudio();
+      const ac = this._audio;
+      if (!ac) return;
+      const t0 = ac.currentTime;
+      [660, 880].forEach((freq, i) => {
+        const osc = ac.createOscillator();
+        const gain = ac.createGain();
+        const at = t0 + i * 0.22;
+        osc.type = 'sine';
+        osc.frequency.value = freq;
+        gain.gain.setValueAtTime(0.0001, at);
+        gain.gain.exponentialRampToValueAtTime(0.16, at + 0.02);
+        gain.gain.exponentialRampToValueAtTime(0.0001, at + 0.18);
+        osc.connect(gain);
+        gain.connect(ac.destination);
+        osc.start(at);
+        osc.stop(at + 0.2);
+      });
+    } catch (e) { /* 没声音也能用 */ }
   }
 
   /* ----- 撤销 ----- */
@@ -829,6 +1231,44 @@ function fmtDurMin(min) {
   return r ? `${h} 小时 ${r} 分` : `${h} 小时`;
 }
 
+/* ---------------- 番茄钟小工具 ---------------- */
+
+/** 倒计时显示：分:秒（只在番茄这个尺度用，不用小时） */
+function pomoClock(ms) {
+  const s = Math.max(0, Math.ceil(ms / 1000));
+  return `${pad2(Math.floor(s / 60))}:${pad2(s % 60)}`;
+}
+
+function pomoRemainMs(p, now) {
+  if (!p) return 0;
+  if (p.paused) return Math.max(0, p.remainMs || 0);
+  return Math.max(0, p.end - now);
+}
+
+/** 第 n 个番茄之后要不要长休息（n 从 1 开始） */
+function pomoIsLongBreak(n, every) {
+  const e = Math.max(0, Number(every) || 0);
+  return e > 0 && n > 0 && n % e === 0;
+}
+
+/** 分钟数：1–180 的整数，其他一律作废 */
+function normPomoMin(v) {
+  const n = Math.round(Number(v));
+  if (!Number.isFinite(n) || n < 1 || n > 180) return null;
+  return n;
+}
+
+/** 常用时间的兜底：去重、限量、坏了就回默认 */
+function normPomoPresets(list) {
+  const out = [];
+  for (const item of Array.isArray(list) ? list : []) {
+    const n = normPomoMin(item);
+    if (n !== null && out.indexOf(n) === -1) out.push(n);
+    if (out.length >= 8) break;
+  }
+  return out.length ? out : [15, 25, 40, 60];
+}
+
 function dayStartMs() { return moment().startOf('day').valueOf(); }
 
 /** 今天的彩色分段：条目 + 正在跑的那一段 */
@@ -903,18 +1343,15 @@ async function renderRiverUI(container, plugin, opts) {
   /* 分段控件 */
   if (!compact) {
     const seg = container.createDiv({ cls: 'river-seg' });
-    const bTimer = seg.createEl('button', { text: '计时', cls: tab === 'timer' ? 'is-on' : '' });
-    const bReport = seg.createEl('button', { text: '报表', cls: tab === 'reports' ? 'is-on' : '' });
-    bTimer.onclick = async () => {
-      plugin.settings.uiTab = 'timer';
+    const go = async (target) => {
+      plugin.settings.uiTab = target;
       await plugin.saveSettings();
       if (o.refresh) o.refresh();
     };
-    bReport.onclick = async () => {
-      plugin.settings.uiTab = 'reports';
-      await plugin.saveSettings();
-      if (o.refresh) o.refresh();
-    };
+    [['timer', '计时'], ['pomo', '专注'], ['reports', '报表']].forEach(([key, label]) => {
+      const b = seg.createEl('button', { text: label, cls: tab === key ? 'is-on' : '' });
+      b.onclick = () => go(key);
+    });
   }
 
   const segs = collectSegments(status);
@@ -922,6 +1359,11 @@ async function renderRiverUI(container, plugin, opts) {
 
   if (tab === 'reports' && !compact) {
     renderReportPane(container, plugin, status, segs, totalMin);
+    return;
+  }
+
+  if (tab === 'pomo' && !compact) {
+    renderPomoPane(container, plugin, status);
     return;
   }
 
@@ -988,6 +1430,9 @@ async function renderRiverUI(container, plugin, opts) {
 
   if (prevScroll) container.scrollTop = prevScroll;
 
+  /* 番茄在跑的话，计时页也提一句 */
+  if (!compact) pomoMiniRow(container, plugin, status.now);
+
   /* 输入框：直接打字，回车就开始 / 切换 */
   const entryRow = container.createDiv({ cls: 'river-entry' });
   const input = entryRow.createEl('input', {
@@ -1008,6 +1453,7 @@ async function renderRiverUI(container, plugin, opts) {
   });
 
   if (compact) {
+    pomoMiniRow(container, plugin, status.now);
     const foot = container.createDiv({ cls: 'river-mini-foot' });
     foot.createSpan({
       text: segs.length ? `今天 ${segs.length} 条 · ${fmtDurMin(totalMin)}` : '今天还没记'
@@ -1087,6 +1533,12 @@ function renderReportPane(container, plugin, status, segs, totalMin) {
   right.createSpan({ text: '共 ' });
   right.createEl('b', { text: fmtDurMin(totalMin) });
 
+  const pomoToday = plugin.pomoToday();
+  if (pomoToday.n) {
+    const pstat = container.createDiv({ cls: 'river-pomo-stat' });
+    pstat.createSpan({ text: `🍅 今天 ${pomoToday.n} 个番茄 · 专注 ${fmtDurMin(pomoToday.ms / 60000)}` });
+  }
+
   /* 24 小时时间轴 */
   container.createDiv({ cls: 'river-sec-title', text: '一条河' });
   const W = 340, H = 34, TOP = 4, HH = H - 8;
@@ -1156,6 +1608,197 @@ function renderReportPane(container, plugin, status, segs, totalMin) {
   });
 }
 
+/** 番茄在跑时的一条窄提示，计时页和内嵌块共用 */
+function pomoMiniRow(container, plugin, now) {
+  const pm = plugin.settings.pomo;
+  if (!pm) return null;
+  const mini = container.createDiv({ cls: 'river-pomo-mini' });
+  mini.createSpan({ cls: 'river-pomo-ic', text: pm.phase === 'break' ? '☕️' : '🍅' });
+  mini.createSpan({ cls: 'river-pomo-mini-clock', text: pomoClock(pomoRemainMs(pm, now)) });
+  mini.createSpan({ cls: 'river-pomo-task', text: pm.paused ? `${pm.task} · 已暂停` : pm.task });
+  mini.onclick = () => plugin.openPomodoro();
+  return mini;
+}
+
+/** 今天收掉的番茄，排成和「计时」页一样的行 */
+function renderPomoLog(container, plugin) {
+  const rows = plugin.pomoLogToday();
+  if (!rows.length && !plugin.settings.pomo) return;
+  container.createDiv({ cls: 'river-sec-title', text: '今天的番茄' });
+  const list = container.createDiv({ cls: 'river-log-list' });
+  if (!rows.length) {
+    list.createDiv({ cls: 'river-empty', text: '这一颗收完，这里就有记录了' });
+    return;
+  }
+  rows.slice().reverse().forEach((r) => {
+    const row = list.createDiv({ cls: 'river-log is-pomo' });
+    const bar = row.createDiv({ cls: 'river-log-bar' });
+    bar.style.background = '#ef4444';
+    const main = row.createDiv({ cls: 'river-log-main' });
+    main.createDiv({ cls: 'river-log-name', text: `🍅 ${r.task || '专注'}` });
+    main.createDiv({ cls: 'river-log-time', text: `${fmtHM(r.start)}–${fmtHM(r.end)}` });
+    row.createDiv({ cls: 'river-log-dur', text: `${r.min} 分` });
+  });
+}
+
+/** 短按 = 选中，长按 = 编辑；同一个按钮两种手势 */
+function bindTapAndHold(el, onTap, onHold) {
+  let timer = null;
+  let held = false;
+  const stop = () => { if (timer) { clearTimeout(timer); timer = null; } };
+  el.addEventListener('pointerdown', () => {
+    held = false;
+    stop();
+    timer = setTimeout(() => { timer = null; held = true; onHold(); }, 550);
+  });
+  ['pointerup', 'pointerleave', 'pointercancel'].forEach((name) => el.addEventListener(name, stop));
+  el.onclick = (ev) => {
+    if (ev && ev.preventDefault) ev.preventDefault();
+    if (held) { held = false; return; }
+    stop();
+    onTap();
+  };
+}
+
+/* ---------------- 番茄钟面板 ---------------- */
+
+function renderPomoPane(container, plugin) {
+  const s = plugin.settings;
+  const p = s.pomo || null;
+  const now = Date.now();
+  const breakMin = Math.max(1, Number(s.pomoBreak) || 5);
+  const longMin = Math.max(1, Number(s.pomoLong) || 15);
+  const every = Math.max(1, Number(s.pomoEvery) || 4);
+  const presets = normPomoPresets(s.pomoPresets);
+  let pickMin = plugin.pomoPickedMin();
+  const today = plugin.pomoToday();
+
+  const bar = container.createDiv({ cls: 'river-datebar' });
+  const left = bar.createDiv({ cls: 'river-date' });
+  left.createSpan({ text: moment().format('M月D日') });
+  left.createSpan({ cls: 'river-wd', text: moment().format('dddd') });
+  const right = bar.createDiv({ cls: 'river-total' });
+  right.createSpan({ text: '今天 ' });
+  right.createSpan({ cls: 'river-pomo-ic', text: '🍅' });
+  right.createEl('b', { text: String(today.n) });
+  right.createSpan({ text: ' 个' });
+
+  const isBreak = !!p && p.phase === 'break';
+  const name = p ? p.task : '';
+  const color = isBreak ? '#14b8a6' : colorForEntry(name || '专注');
+
+  const card = container.createDiv({ cls: 'river-pomo' + (isBreak ? ' is-break' : '') });
+  card.style.background = `linear-gradient(150deg, ${color}, ${darken(color, 0.4)})`;
+
+  const top = card.createDiv({ cls: 'river-pomo-top' });
+  top.createSpan({ cls: 'river-pomo-ic', text: isBreak ? '☕️' : '🍅' });
+  top.createSpan({ cls: 'river-pomo-mode', text: p ? (isBreak ? '休息' : '专注') : '番茄钟' });
+  if (p) top.createSpan({ cls: 'river-pomo-task', text: p.task });
+
+  const focusMs = pickMin * 60000;
+  const remain = p ? pomoRemainMs(p, now) : focusMs;
+  const totalMs = p ? (p.totalMs || focusMs) : focusMs;
+  const frac = totalMs > 0 ? Math.max(0, Math.min(1, remain / totalMs)) : 0;
+
+  const ringWrap = card.createDiv({ cls: 'river-pomo-ring' });
+  const R = 70;
+  const C = 2 * Math.PI * R;
+  ringWrap.innerHTML = '<svg viewBox="0 0 160 160" class="river-pomo-svg">'
+    + `<circle cx="80" cy="80" r="${R}" class="river-pomo-track"/>`
+    + `<circle cx="80" cy="80" r="${R}" class="river-pomo-arc" `
+    + `stroke-dasharray="${C.toFixed(2)}" stroke-dashoffset="${(C * (1 - frac)).toFixed(2)}" `
+    + 'transform="rotate(-90 80 80)"/></svg>';
+  ringWrap.createDiv({ cls: 'river-pomo-clock', text: pomoClock(remain) });
+  ringWrap.createDiv({
+    cls: 'river-pomo-cap',
+    text: !p ? `专注 ${pickMin} 分钟` : (p.paused ? '已暂停' : (isBreak ? '休息一下' : `专注 ${Math.round((p.totalMs || focusMs) / 60000)} 分钟`))
+  });
+
+  if (p) {
+    const btns = card.createDiv({ cls: 'river-pomo-btns' });
+    const mk = (text, cls, fn) => {
+      const b = btns.createEl('button', { cls: `river-stop ${cls || ''}`, text });
+      b.onclick = (e) => { e.stopPropagation(); fn(); };
+      return b;
+    };
+    if (p.paused) mk('继续', '', () => plugin.pomoResume());
+    else mk('暂停', '', () => plugin.pomoPause());
+    mk(isBreak ? '不歇了' : '跳过', 'is-ghost', () => plugin.pomoSkip());
+    mk('放弃', 'is-ghost', () => plugin.pomoStop());
+  } else {
+    // 占住按钮那一行的高度：开始前后卡片一样大，不跳
+    card.createDiv({ cls: 'river-pomo-btns is-placeholder' });
+  }
+
+  /* 空闲时：常用时间 + 打字开始 */
+  if (!p) {
+    container.createDiv({ cls: 'river-sec-title', text: '从常用番茄时间开始' });
+
+    const grid = container.createDiv({ cls: 'river-pomo-presets' });
+    const note = container.createDiv({ cls: 'river-pomo-note', text: '长按各常用时间可更改' });
+    const entryRow = container.createDiv({ cls: 'river-entry' });
+    const input = entryRow.createEl('input', {
+      type: 'text', cls: 'river-input',
+      attr: { placeholder: `这 ${pickMin} 分钟做什么？` }
+    });
+
+    const paintPick = (min) => {
+      pickMin = min;
+      grid.querySelectorAll('.river-pomo-chip').forEach((c) => {
+        if (!c.dataset || !c.dataset.min) return;
+        if (c.dataset.min === String(min)) c.addClass('is-on');
+        else c.removeClass('is-on');
+      });
+      const clockEl = container.querySelector('.river-pomo-clock');
+      if (clockEl) clockEl.setText(pomoClock(min * 60000));
+      const capEl = container.querySelector('.river-pomo-cap');
+      if (capEl) capEl.setText(`专注 ${min} 分钟`);
+      const hintEl = container.querySelector('.river-pomo-hint');
+      if (hintEl) hintEl.setText(`${min} 分专注 · ${breakMin} 分短休 · ${longMin} 分长休 · 每 ${every} 个长休`);
+      input.setAttribute('placeholder', `这 ${min} 分钟做什么？`);
+    };
+
+    presets.forEach((min, i) => {
+      const chip = grid.createEl('button', {
+        cls: 'river-pomo-chip' + (min === pickMin ? ' is-on' : ''),
+        text: pomoClock(min * 60000)
+      });
+      chip.dataset.min = String(min);
+      bindTapAndHold(
+        chip,
+        async () => { paintPick(min); await plugin.setPomoPick(min); },
+        () => new PomoPresetModal(plugin.app, plugin, { index: i, minutes: min }).open()
+      );
+    });
+
+    const plus = grid.createEl('button', { cls: 'river-pomo-chip is-add', text: '＋' });
+    plus.onclick = () => new PomoPresetModal(plugin.app, plugin, { minutes: 30 }).open();
+
+    const startBtn = container.createEl('button', { cls: 'river-pomo-start', text: '开始' });
+    const submit = async () => {
+      startBtn.disabled = true;
+      try { await plugin.pomoStart(input.value.trim(), pickMin); }
+      finally { startBtn.disabled = false; }
+    };
+    startBtn.onclick = submit;
+    input.addEventListener('keydown', (ev) => {
+      if (ev.key === 'Enter') { ev.preventDefault(); submit(); }
+    });
+    void note;
+  }
+
+  renderPomoLog(container, plugin);
+
+  const hint = container.createDiv({ cls: 'river-pomo-hint' });
+  hint.setText(`${pickMin} 分专注 · ${breakMin} 分短休 · ${longMin} 分长休 · 每 ${every} 个长休`);
+  hint.onclick = () => {
+    try {
+      plugin.app.setting.open();
+      plugin.app.setting.openTabById('time-river');
+    } catch (e) { /* 老版本没有这个入口就算了 */ }
+  };
+}
+
 /* ---------------- 面板视图 ---------------- */
 
 class RiverPanelView extends ItemView {
@@ -1176,10 +1819,15 @@ class RiverPanelView extends ItemView {
 
   /** 只改计时器文字，不重绘整块，避免闪烁 */
   tick() {
+    const now = Date.now();
     const run = this.plugin.settings.running;
     const el = this.contentEl.querySelector('.river-timer');
-    if (!el || !run) return;
-    el.setText(fmtClock(Date.now() - run.start));
+    if (el && run) el.setText(fmtClock(now - run.start));
+    const p = this.plugin.settings.pomo;
+    if (p && !p.paused) {
+      const t = pomoClock(pomoRemainMs(p, now));
+      this.contentEl.querySelectorAll('.river-pomo-clock, .river-pomo-mini-clock').forEach((n) => n.setText(t));
+    }
   }
 
   async refresh() {
@@ -1208,10 +1856,15 @@ class RiverBlock extends MarkdownRenderChild {
   }
 
   tick() {
+    const now = Date.now();
     const run = this.plugin.settings.running;
     const el = this.containerEl.querySelector('.river-timer');
-    if (!el || !run) return;
-    el.setText(fmtClock(Date.now() - run.start));
+    if (el && run) el.setText(fmtClock(now - run.start));
+    const p = this.plugin.settings.pomo;
+    if (p && !p.paused) {
+      const t = pomoClock(pomoRemainMs(p, now));
+      this.containerEl.querySelectorAll('.river-pomo-clock, .river-pomo-mini-clock').forEach((n) => n.setText(t));
+    }
   }
 
   async renderAgain() {
@@ -1386,6 +2039,60 @@ class StaleSessionModal extends Modal {
   onClose() { this.contentEl.empty(); }
 }
 
+/* ---------------- 弹窗：改常用番茄时间 ---------------- */
+
+class PomoPresetModal extends Modal {
+  constructor(app, plugin, opts) {
+    super(app);
+    this.plugin = plugin;
+    this.opts = opts || {};
+  }
+
+  onOpen() {
+    const { contentEl } = this;
+    contentEl.addClass('river-entry-modal');
+    const editing = typeof this.opts.index === 'number';
+    contentEl.createEl('h3', { text: editing ? '改这个常用时间' : '加一个常用时间' });
+
+    const row = contentEl.createDiv({ cls: 'river-times' });
+    const input = row.createEl('input', {
+      type: 'number', cls: 'river-time-input river-pomo-input',
+      attr: { min: '1', max: '180', inputmode: 'numeric' }
+    });
+    input.value = String(normPomoMin(this.opts.minutes) || 25);
+    row.createSpan({ cls: 'river-times-sep', text: '分钟' });
+
+    const actions = contentEl.createDiv({ cls: 'river-modal-actions' });
+    if (editing) {
+      const del = actions.createEl('button', { cls: 'river-modal-del', text: '删掉' });
+      del.onclick = async () => {
+        this.close();
+        await this.plugin.removePomoPreset(this.opts.index);
+      };
+    }
+    const cancel = actions.createEl('button', { text: '算了' });
+    const ok = actions.createEl('button', { cls: 'mod-cta', text: '存下' });
+
+    const submit = async () => {
+      const min = normPomoMin(input.value);
+      if (!min) { new Notice('时长得在 1–180 分钟之间'); return; }
+      const done = editing
+        ? await this.plugin.setPomoPreset(this.opts.index, min)
+        : await this.plugin.addPomoPreset(min);
+      if (done) this.close();
+    };
+    ok.onclick = submit;
+    cancel.onclick = () => this.close();
+    input.addEventListener('keydown', (ev) => {
+      if (ev.key === 'Enter') { ev.preventDefault(); submit(); }
+    });
+    input.focus();
+    if (input.select) input.select();
+  }
+
+  onClose() { this.contentEl.empty(); }
+}
+
 /* ---------------- 设置 ---------------- */
 
 class RiverSettingTab extends PluginSettingTab {
@@ -1458,12 +2165,54 @@ class RiverSettingTab extends PluginSettingTab {
           }
         }));
 
+    containerEl.createEl('h3', { text: '番茄钟' });
+
+    const numSetting = (name, desc, key, min) => {
+      new Setting(containerEl)
+        .setName(name)
+        .setDesc(desc)
+        .addText((t) => t.setValue(String(this.plugin.settings[key]))
+          .onChange(async (v) => {
+            const n = parseInt(v, 10);
+            if (Number.isFinite(n) && n >= (min == null ? 1 : min)) {
+              this.plugin.settings[key] = n;
+              await this.plugin.saveSettings();
+            }
+          }));
+    };
+
+    new Setting(containerEl)
+      .setName('常用番茄时间')
+      .setDesc('「专注」页那排按钮，用逗号隔开（分钟）；面板里长按也能改')
+      .addText((t) => t.setValue(normPomoPresets(this.plugin.settings.pomoPresets).join(', '))
+        .onChange(async (v) => {
+          const list = String(v).split(/[,，\s]+/).map((x) => normPomoMin(x)).filter((x) => x !== null);
+          if (!list.length) return;
+          this.plugin.settings.pomoPresets = list.slice(0, 8);
+          if (list.indexOf(this.plugin.settings.pomoPick) === -1) this.plugin.settings.pomoPick = list[0];
+          await this.plugin.saveSettings();
+          this.plugin.refreshPanels();
+        }));
+    numSetting('短休息（分钟）', '一个番茄之后歇多久，默认 5', 'pomoBreak', 1);
+    numSetting('长休息（分钟）', '几个番茄之后歇久一点，默认 15', 'pomoLong', 1);
+    numSetting('几个番茄一次长休息', '默认 4 个', 'pomoEvery', 1);
+
+    new Setting(containerEl)
+      .setName('番茄和这段时间联动')
+      .setDesc('开着：番茄页的暂停、跳过、放弃、到点都同步到计时页，日记里刚好落一行；关掉就两边各管各的')
+      .addToggle((t) => t.setValue(this.plugin.settings.pomoStopRiver !== false)
+        .onChange(async (v) => {
+          this.plugin.settings.pomoStopRiver = v;
+          await this.plugin.saveSettings();
+        }));
+
 
     const hint = containerEl.createDiv({ cls: 'river-setting-hint' });
     hint.createEl('p', { text: '没有固定选项：面板里直接打字，回车就开始，打新的就切换。' });
     hint.createEl('p', { text: '在日记里写一行 ```river 就能直接内嵌这个面板。' });
     hint.createEl('p', { text: '外部一步打点：obsidian://time-river?do=start&name=健身' });
     hint.createEl('p', { text: '补一段过去的时间：obsidian://time-river?do=start&name=健身&minutes=20' });
+    hint.createEl('p', { text: '直接开番茄：obsidian://time-river?do=pomo&name=写作业&minutes=40' });
   }
 }
 
@@ -1479,7 +2228,14 @@ RiverLogPlugin.__internals = {
   statsOf,
   fmtDuration,
   fmtClock,
-  fmtDurMin
+  fmtDurMin,
+  pomoClock,
+  pomoRemainMs,
+  pomoIsLongBreak,
+  normPomoMin,
+  normPomoPresets,
+  renderRiverUI,
+  renderPomoPane
 };
 
 module.exports = RiverLogPlugin;
