@@ -27,6 +27,7 @@ if you ever uninstall the plugin, the notes are still readable and editable.
   one tap opens a form to fill it in.
 - **Editable timeline.** Every entry can be retimed, renamed, or deleted, with up to 10 steps of undo.
 - **Pause and resume.** Pause closes the segment you've already done and keeps the name on deck; resuming starts a fresh segment, so paused time never inflates your total.
+- **Real duration at the end of a line.** If a session was paused somewhere else (an imported focus log, say), the start–end span is longer than the time you actually worked. Append the real length to the end of that line — `40m`, `40分`, `1h40m`, `1.5h` — and every total, bar and legend uses it instead of the span. Lines without it behave exactly as before.
 - **Forgiving parser.** `@ 19:20 - 19:50`, full-width colons (`19：20`), em dashes, and `-@8:54-9:15` are all understood. New lines are always written back in the canonical `@H:mm-H:mm` form, so editing an old line normalizes it once.
 - **Pomodoro.** A third tab holds a circular countdown with short and long breaks,
   pause/skip, a per-day count, and a list of the ones you've finished today. Lengths are your own: a grid of
@@ -136,6 +137,9 @@ MIT — see [LICENSE](LICENSE).
 - 忘了切换会提示空档，点一下就能补
 - 每条都能改时间、改文字、删掉，撤销最多退 10 步
 - 能暂停：暂停先把已经做完的那段记上，继续时另起一段，暂停的时间不算进总时长
+- **行尾可以写真实时长**：在别处暂停过的记录（比如导进来的专注记录），开始结束的跨度比
+  真正专注的时间长；在这种行的末尾补一段时长——`40m`、`40分`、`1h40m`、`1.5h`——总时长、
+  彩条和图例就按它算，不再用跨度。不写的行照旧
 - 手写格式很宽松（带空格、全角冒号、长破折号都认），但新写的行统一成 `@H:mm-H:mm`
 - **忘了点开始？** 空闲时输入框下面有个「⏮ 从更早开始」开关，打开后选真正的开始时间，
   再按开始：这一段就从那一刻算起并接着走；最早只能到当天 0 点，和上一段重叠时会提示

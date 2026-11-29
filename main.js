@@ -57,6 +57,46 @@ const STALE_MS = 4 * 3600 * 1000;
 
 const ENTRY_RE = /^(\s*)-\s*@\s*(\d{1,2}):(\d{2})\s*[-–—]\s*(\d{1,2}):(\d{2})\s+(.*)$/;
 
+/* 行尾的时长字段：40m / 40 分钟 / 1h40m / 1 小时 40 分。
+   暂停过的那段，起止跨度不等于真正专注的时间，这种行以时长字段为准。 */
+const DUR_HM_RE = /(?:^|\s)(\d{1,3}(?:\.\d+)?)\s*(?:小时|时|hrs?|h)(?:\s*(\d{1,3}(?:\.\d+)?)\s*(?:分钟|分|mins?|m))?\s*$/i;
+const DUR_M_RE = /(?:^|\s)(\d{1,3}(?:\.\d+)?)\s*(?:分钟|分|mins?|m)\s*$/i;
+
+/** 把行尾时长切下来；切不出来就原样返回 */
+function splitDurSuffix(text) {
+  const str = String(text || '');
+  let m = str.match(DUR_HM_RE);
+  if (m) {
+    const min = Number(m[1]) * 60 + (m[2] ? Number(m[2]) : 0);
+    const rest = str.replace(DUR_HM_RE, '').trim();
+    if (min > 0 && min <= 1440 && rest) return { text: rest, durMin: min };
+  }
+  m = str.match(DUR_M_RE);
+  if (m) {
+    const min = Number(m[1]);
+    const rest = str.replace(DUR_M_RE, '').trim();
+    if (min > 0 && min <= 1440 && rest) return { text: rest, durMin: min };
+  }
+  return { text: str.trim(), durMin: null };
+}
+
+/** 这一段实际多长（分钟）：写了时长字段就用它，没有就用起止跨度 */
+function entryMin(e) {
+  if (!e) return 0;
+  if (e.durMin != null) return e.durMin;
+  return Math.max(0, (e.endMin || 0) - (e.startMin || 0));
+}
+
+/** 分钟数写回行尾的样子：40m / 1h40m */
+function fmtDurSuffix(min) {
+  const n = Math.round(Number(min) || 0);
+  if (n <= 0) return '';
+  if (n < 60) return `${n}m`;
+  const h = Math.floor(n / 60);
+  const m = n % 60;
+  return m === 0 ? `${h}h` : `${h}h${m}m`;
+}
+
 /** 全角数字/冒号/＠/破折号 → 半角，只为匹配，显示仍用原始行 */
 function normalizeWidths(str) {
   return String(str || '')
@@ -135,7 +175,8 @@ function parseSection(content, word) {
       const sm = Number(m[2]) * 60 + Number(m[3]);
       let em = Number(m[4]) * 60 + Number(m[5]);
       if (em < sm) em += 1440;
-      out.push({ kind: 'time', startMin: sm, endMin: em, text: m[6].trim(), raw });
+      const { text, durMin } = splitDurSuffix(m[6]);
+      out.push({ kind: 'time', startMin: sm, endMin: em, text, durMin, raw });
     } else if (/^\s*-\s+\S/.test(raw)) {
       out.push({ kind: 'plain', startMin: null, endMin: null, text: raw.replace(/^\s*-\s+/, ''), raw });
     }
@@ -187,7 +228,7 @@ function dayTotals(entries, maxParts) {
     if (!e || e.kind !== 'time') continue;
     const name = String(e.text || '').trim() || '未命名';
     const cur = map.get(name) || { name, color: colorForEntry(name), min: 0 };
-    cur.min += Math.max(0, e.endMin - e.startMin);
+    cur.min += entryMin(e);
     map.set(name, cur);
   }
   const arr = [...map.values()].filter((x) => x.min > 0).sort((a, b) => b.min - a.min);
@@ -217,7 +258,7 @@ function statusKey(status, extra) {
     'pomo:' + (x.pomo || '-'),
     'err:' + (x.err ? '1' : '0'),
     'undo:' + (x.undo || 0),
-    'entries:' + e.map((x2) => `${x2.kind}:${x2.startMin}-${x2.endMin}:${x2.text}`).join('|')
+    'entries:' + e.map((x2) => `${x2.kind}:${x2.startMin}-${x2.endMin}:${x2.durMin == null ? '' : x2.durMin}:${x2.text}`).join('|')
   ].join('§');
 }
 
@@ -1235,7 +1276,10 @@ class RiverLogPlugin extends Plugin {
   async editEntry(oldRaw, newText) {
     const m = oldRaw.match(ENTRY_RE);
     if (!m) return false;
-    const newRaw = `${m[1]}- @${m[2]}:${m[3]}-${m[4]}:${m[5]}  ${newText.trim()}`;
+    // 行尾要是有时长字段，改文字时留着它
+    const { durMin } = splitDurSuffix(m[6]);
+    const tail = durMin ? `  ${fmtDurSuffix(durMin)}` : '';
+    const newRaw = `${m[1]}- @${m[2]}:${m[3]}-${m[4]}:${m[5]}  ${newText.trim()}${tail}`;
     if (newRaw === oldRaw) return true;
     const ok = await this.replaceLine(oldRaw, newRaw);
     if (ok) {
@@ -1252,7 +1296,11 @@ class RiverLogPlugin extends Plugin {
     const t = (text || '').trim();
     if (!t) return false;
     if (endMs <= startMs) { new Notice('结束时间得在开始之后'); return false; }
-    const newRaw = `- @${fmtHM(startMs)}-${fmtHM(endMs)}  ${t}`;
+    // 原来那行记了真实时长（暂停过）就继续带着，跨度改了它也不该被抹掉
+    const old = oldRaw.match(ENTRY_RE);
+    const durMin = old ? splitDurSuffix(old[6]).durMin : null;
+    const tail = durMin ? `  ${fmtDurSuffix(durMin)}` : '';
+    const newRaw = `- @${fmtHM(startMs)}-${fmtHM(endMs)}  ${t}${tail}`;
     if (newRaw === oldRaw) return true;
     const ok = await this.replaceLine(oldRaw, newRaw);
     if (ok) {
@@ -1362,7 +1410,7 @@ class RiverLogPlugin extends Plugin {
       if (minutes >= this.settings.gapMinutes) gap = { start: lastEnd, end: gapEnd, minutes };
     }
     const timed = entries.filter((e) => e.kind === 'time');
-    const totalMs = timed.reduce((a, e) => a + (e.endMin - e.startMin) * 60000, 0);
+    const totalMs = timed.reduce((a, e) => a + entryMin(e) * 60000, 0);
     let firstMin = null;
     if (timed.length) firstMin = timed.reduce((a, e) => Math.min(a, e.startMin), 1440);
     return { run, paused: this.settings.paused || null, entries, gap, now, totalMs, firstMin };
@@ -1607,6 +1655,7 @@ function collectSegments(status) {
     segs.push({
       start: e.startMin,
       end: Math.min(e.endMin, 1440),
+      min: entryMin(e),
       text: e.text,
       color: colorForEntry(e.text),
       entry: e
@@ -1620,6 +1669,7 @@ function collectSegments(status) {
       segs.push({
         start: Math.max(0, start),
         end: Math.min(end, 1440),
+        min: end - start,
         text: status.run.name,
         color: status.run.color || colorForEntry(status.run.name),
         running: true
@@ -1635,7 +1685,7 @@ function statsOf(segs) {
   for (const s of segs) {
     const key = s.text.trim();
     const cur = map.get(key) || { color: s.color, name: key, min: 0 };
-    cur.min += s.end - s.start;
+    cur.min += (s.min != null ? s.min : s.end - s.start);
     map.set(key, cur);
   }
   const arr = [...map.values()].sort((a, b) => b.min - a.min);
@@ -1683,7 +1733,7 @@ async function renderRiverUI(container, plugin, opts) {
   }
 
   const segs = collectSegments(status);
-  const totalMin = segs.reduce((a, s) => a + (s.end - s.start), 0);
+  const totalMin = segs.reduce((a, s) => a + (s.min != null ? s.min : s.end - s.start), 0);
   // 已结束部分的分钟数：每秒 tick 拿着它加运行中那段，不用重建整页
   const runMin = status.run ? (status.now - status.run.start) / 60000 : 0;
   container._riverBaseMin = Math.max(0, totalMin - runMin);
@@ -1875,7 +1925,7 @@ async function renderRiverUI(container, plugin, opts) {
       const main = row.createDiv({ cls: 'river-log-main' });
       main.createDiv({ cls: 'river-log-name', text: e.text });
       main.createDiv({ cls: 'river-log-time', text: `${hmFromMin(e.startMin)}–${hmFromMin(e.endMin % 1440)}` });
-      row.createDiv({ cls: 'river-log-dur', text: fmtDurMin(e.endMin - e.startMin) });
+      row.createDiv({ cls: 'river-log-dur', text: fmtDurMin(entryMin(e)) });
       row.onclick = () => new EntryModal(plugin.app, plugin, { entry: e }).open();
     });
   }
@@ -1905,7 +1955,8 @@ function renderTimeline(container, segs) {
     const x = (s.start / 1440) * W;
     const w = Math.max(1.5, ((s.end - s.start) / 1440) * W);
     rects += `<rect x="${x.toFixed(2)}" y="${TOP}" width="${w.toFixed(2)}" height="${HH}" rx="3" fill="${escapeXml(s.color)}">`
-      + `<title>${escapeXml(s.text)} ${hmFromMin(Math.floor(s.start))}–${hmFromMin(Math.floor(s.end))}</title></rect>`;
+      + `<title>${escapeXml(s.text)} ${hmFromMin(Math.floor(s.start))}–${hmFromMin(Math.floor(s.end))}`
+      + `${s.min != null && Math.abs(s.min - (s.end - s.start)) >= 0.5 ? ` · ${fmtDurMin(s.min)}` : ''}</title></rect>`;
     cursor = Math.max(cursor, s.end);
   }
   if (cursor < 1440) gaps.push([cursor, 1440]);
@@ -1985,7 +2036,7 @@ async function renderReportPane(container, plugin) {
   const { entries } = await plugin.readDay(day);
   const status = { entries, run: isToday ? plugin.settings.running : null, now: Date.now() };
   const segs = collectSegments(status);
-  const totalMin = segs.reduce((a, x) => a + (x.end - x.start), 0);
+  const totalMin = segs.reduce((a, x) => a + (x.min != null ? x.min : x.end - x.start), 0);
   const runMin = status.run ? (status.now - status.run.start) / 60000 : 0;
   container._riverBaseMin = Math.max(0, totalMin - runMin);
 
@@ -2043,7 +2094,7 @@ async function renderReportPane(container, plugin) {
     const main = row.createDiv({ cls: 'river-log-main' });
     main.createDiv({ cls: 'river-log-name', text: e.text });
     main.createDiv({ cls: 'river-log-time', text: `${hmFromMin(e.startMin)}–${hmFromMin(e.endMin % 1440)}` });
-    row.createDiv({ cls: 'river-log-dur', text: fmtDurMin(e.endMin - e.startMin) });
+    row.createDiv({ cls: 'river-log-dur', text: fmtDurMin(entryMin(e)) });
     row.onclick = () => (isToday
       ? new EntryModal(plugin.app, plugin, { entry: e }).open()
       : plugin.openDayNote(day, plugin.app));
@@ -2491,12 +2542,13 @@ class EntryModal extends Modal {
     if (editing) input.value = this.entry.text;
     else if (this.opts.text) input.value = this.opts.text;
 
+    const recMin = editing ? this.entry.durMin : null;
     const updateHint = () => {
       const s = timeStrToMs(startInput.value, todayKey());
       const e = timeStrToMs(endInput.value, todayKey());
       if (s === null || e === null) { durHint.setText(''); return; }
       const span = e > s ? e - s : e + 24 * 3600 * 1000 - s;
-      durHint.setText(fmtDuration(span));
+      durHint.setText(recMin != null ? `跨度 ${fmtDuration(span)} · 记为 ${fmtDurMin(recMin)}` : fmtDuration(span));
     };
     startInput.addEventListener('input', updateHint);
     endInput.addEventListener('input', updateHint);
@@ -2796,6 +2848,9 @@ class RiverSettingTab extends PluginSettingTab {
 /* 给测试用的内部函数；插件本身不依赖它 */
 RiverLogPlugin.__internals = {
   ENTRY_RE,
+  splitDurSuffix,
+  entryMin,
+  fmtDurSuffix,
   normalizeWidths,
   parseSection,
   insertIntoSection,
