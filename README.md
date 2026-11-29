@@ -19,6 +19,10 @@ if you ever uninstall the plugin, the notes are still readable and editable.
 ## Features
 
 - **Type to start.** No preset categories. Whatever you type becomes the activity name.
+- **Forgot to hit start?** In the idle state, flip the *⏮ 从更早开始* toggle under the
+  input, pick the time you actually started, then press start: the segment begins already
+  counting from that moment and keeps running. It only clamps to the start of the day; if
+  it overlaps the previous entry the notice tells you by how many minutes.
 - **Automatic gap detection.** When there's an unrecorded stretch, the panel shows it;
   one tap opens a form to fill it in.
 - **Editable timeline.** Every entry can be retimed, renamed, or deleted, with up to 10 steps of undo.
@@ -126,6 +130,8 @@ MIT — see [LICENSE](LICENSE).
 - 每条都能改时间、改文字、删掉，撤销最多退 10 步
 - 能暂停：暂停先把已经做完的那段记上，继续时另起一段，暂停的时间不算进总时长
 - 手写格式很宽松（带空格、全角冒号、长破折号都认），但新写的行统一成 `@H:mm-H:mm`
+- **忘了点开始？** 空闲时输入框下面有个「⏮ 从更早开始」开关，打开后选真正的开始时间，
+  再按开始：这一段就从那一刻算起并接着走；最早只能到当天 0 点，和上一段重叠时会提示
 - **番茄钟**：第三个页签，圆环倒计时，支持长休息、暂停、跳过；一个番茄走完会在日记里
   刚好落一行，页面下面还列着今天收掉的番茄，每天记着你打了几个。番茄和那段河流是联动的：
   暂停、跳过、放弃都会同步到计时页，反过来在计时页结束那段，番茄也会跟着停。时长自己定：常用时间排成一块块（默认 15/25/40/60），

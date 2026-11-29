@@ -142,7 +142,8 @@ function parseSection(content, word) {
 }
 
 function timeStrToMs(value, dayKey) {
-  const m = String(value || '').trim().match(/^(\d{1,2}):(\d{2})$/);
+  const raw = normalizeWidths(String(value || '').trim());
+  const m = raw.match(/^(\d{1,2}):(\d{2})(?::\d{2})?$/);
   if (!m) return null;
   const base = moment(dayKey, 'YYYY-MM-DD').startOf('day').valueOf();
   return base + (Number(m[1]) * 60 + Number(m[2])) * 60000;
@@ -160,6 +161,8 @@ class RiverLogPlugin extends Plugin {
     await this.loadSettings();
     this.undoStack = [];
     this.lastWriteError = null;
+    this.backdateOn = false;   // 「从更早开始」开关，只在内存里
+    this.backdateAt = null;    // 用户选的开始时间点
 
     this.registerView(VIEW_TYPE, (leaf) => new RiverPanelView(leaf, this));
     this.addRibbonIcon('activity', '河流打点', () => this.openPanel());
@@ -336,6 +339,38 @@ class RiverLogPlugin extends Plugin {
   }
 
   /** endMs 传了就截到那个时间点（番茄到点时人还没回来，别把空隙算进去） */
+  /** 忘了点开始：从指定的时刻起算，现在开始并接着计时 */
+  async startBackdatedAt(name, atMs) {
+    const text = String(name || '').trim();
+    if (!text) return false;
+    if (this.settings.running) return this.startWith(text);
+    const at = Number(atMs);
+    if (!Number.isFinite(at) || at <= 0) return false;
+
+    const now = Date.now();
+    if (at > now) { new Notice('开始时间不能在以后'); return false; }
+
+    const { lastEnd } = await this.readToday();
+    const dayStart = moment().startOf('day').valueOf();
+    // 只夹到当天开头：你选的时间就是实际开始时间，被上一段占着也照用
+    const start = Math.max(dayStart, at);
+    if (now - start < 60000) return this.startWith(text);
+
+    this.settings.running = {
+      name: text,
+      color: colorForEntry(text),
+      start,
+      date: moment(start).format('YYYY-MM-DD')
+    };
+    this.settings.paused = null;
+    await this.saveSettings();
+    this.refreshPanels();
+
+    const overlap = lastEnd && start < lastEnd ? Math.round((lastEnd - start) / 60000) : 0;
+    new Notice(`开始记「${text}」，从 ${fmtHM(start)} 算起${overlap > 0 ? `（和上一段重叠 ${overlap} 分钟）` : ''}`);
+    return true;
+  }
+
   async stopCurrent(endMs, opts) {
     const fromPomo = !!(opts && opts.fromPomo);
     const run = this.settings.running;
@@ -1497,9 +1532,20 @@ async function renderRiverUI(container, plugin, opts) {
     attr: { placeholder: run ? `在做「${run.name}」，打字就切换` : '在干嘛？打完回车就开始' }
   });
   const go = entryRow.createEl('button', { cls: 'river-go', text: run ? '切换' : '开始' });
+  let backdateInput = null;
   const submit = async () => {
     const v = input.value.trim();
     if (!v) { input.focus(); return; }
+    if (!run && plugin.backdateOn) {
+      // 直接从时间框读，不依赖 change 事件什么时候来
+      const at = (backdateInput && timeStrToMs(backdateInput.value, todayKey())) || plugin.backdateAt;
+      if (!at) { new Notice('先选一个开始时间'); return; }
+      input.value = '';
+      plugin.backdateOn = false;
+      plugin.backdateAt = null;
+      await plugin.startBackdatedAt(v, at);
+      return;
+    }
     input.value = '';
     await plugin.startWith(v);
   };
@@ -1507,6 +1553,34 @@ async function renderRiverUI(container, plugin, opts) {
   input.addEventListener('keydown', (ev) => {
     if (ev.key === 'Enter') { ev.preventDefault(); submit(); }
   });
+
+  /* 忘了点开始：一个状态按钮，切到「从更早开始」再选时间 */
+  if (!compact && !run) {
+    const back = container.createDiv({ cls: 'river-backdate' });
+    const on = !!plugin.backdateOn;
+    const toggle = back.createEl('button', {
+      cls: 'river-backdate-toggle' + (on ? ' is-on' : ''),
+      text: '⏮ 从更早开始'
+    });
+    const timeWrap = back.createDiv({ cls: 'river-backdate-time' + (on ? '' : ' is-off') });
+    timeWrap.createSpan({ cls: 'river-backdate-label', text: '开始于' });
+    const timeInput = timeWrap.createEl('input', {
+      type: 'time', cls: 'river-time-input river-backdate-input'
+    });
+    if (on && plugin.backdateAt) timeInput.value = msToTimeStr(plugin.backdateAt);
+    backdateInput = timeInput;
+    const syncTime = () => { plugin.backdateAt = timeStrToMs(timeInput.value, todayKey()); };
+    timeInput.addEventListener('input', syncTime);
+    timeInput.addEventListener('change', syncTime);
+    toggle.onclick = () => {
+      plugin.backdateOn = !plugin.backdateOn;
+      if (!plugin.backdateOn) plugin.backdateAt = null;
+      if (plugin.backdateOn) toggle.addClass('is-on');
+      else toggle.removeClass('is-on');
+      if (plugin.backdateOn) timeWrap.removeClass('is-off');
+      else timeWrap.addClass('is-off');
+    };
+  }
 
   if (compact) {
     pomoMiniRow(container, plugin, status.now);

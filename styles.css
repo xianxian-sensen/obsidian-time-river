@@ -834,3 +834,55 @@ body.is-mobile .river-view {
   height: auto;
   box-shadow: none;
 }
+
+/* ---- 忘了点开始：往前拨 ---- */
+
+.river-backdate {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: -4px 2px 14px;
+}
+
+.river-backdate-label {
+  font-size: 11.5px;
+  color: var(--text-faint);
+}
+
+.river-backdate-toggle {
+  padding: 5px 12px;
+  border-radius: 999px;
+  border: 1px solid var(--background-modifier-border);
+  background: var(--background-secondary);
+  color: var(--text-muted);
+  font-family: inherit;
+  font-size: 12px;
+  cursor: pointer;
+  height: auto;
+  box-shadow: none;
+}
+
+.river-backdate-toggle.is-on {
+  background: var(--text-normal);
+  border-color: var(--text-normal);
+  color: var(--background-primary);
+  font-weight: 600;
+}
+
+.river-backdate-time {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.river-backdate-time.is-off { display: none; }
+
+.river-backdate-input {
+  width: 92px;
+  font-size: 13px;
+  padding: 4px 8px;
+  border-radius: 8px;
+  font-variant-numeric: tabular-nums;
+  font-family: inherit;
+}
