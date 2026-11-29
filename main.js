@@ -304,7 +304,7 @@ class RiverLogPlugin extends Plugin {
     this._openViews = 0;
 
     this.registerView(VIEW_TYPE, (leaf) => new RiverPanelView(leaf, this));
-    this.addRibbonIcon('activity', '河流打点', () => this.openPanel());
+    this.addRibbonIcon('activity', 'Time River', () => this.openPanel());
 
     this.addCommand({ id: 'open-panel', name: '打开河流面板', callback: () => this.openPanel() });
     this.addCommand({ id: 'quick-switch', name: '开始 / 切换（打字）…', callback: () => new QuickStartModal(this.app, this).open() });
@@ -392,7 +392,7 @@ class RiverLogPlugin extends Plugin {
       await this.openPanel();
     } catch (e) {
       console.error('[time-river] uri failed', e);
-      new Notice('河流打点：这个链接没处理成');
+      new Notice('Time River：这个链接没处理成');
     }
   }
 
