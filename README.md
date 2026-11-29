@@ -111,6 +111,62 @@ Path, date format, and the section keyword are all configurable.
 - **Undo last action**
 - **Test write** — writes a line and deletes it, to verify the pipeline
 
+## Changelog
+
+**Unreleased**
+
+- Renamed the plugin's ribbon label and the URI error notice from 河流打点 to **Time River**, matching the plugin name.
+
+**0.8.2 — 2026-11-29** (folds in 0.8.0 and 0.8.1, which were never released on their own)
+
+- Month view on the report tab: a month calendar where each day is a stacked bar of that day's activities; tap a day for its detail.
+- Real duration at the end of a line (`40m`, `1h40m`): totals, bars and the legend use it instead of the start–end span.
+- Every new line the plugin writes now carries its duration (`40m`), so paused segments count as the time actually worked.
+
+**0.7.6 — 2026-11-29**
+
+- Faster: one merged refresh, fingerprint-based skipping of unchanged redraws, mtime caching for daily notes, timers only while a panel or pomodoro is open.
+
+**0.7.1 — 2026-11-29**
+
+- Walk back through past days from the report tab; history is read-only, and the last day you looked at is remembered.
+
+**0.7.0 — 2026-11-29**
+
+- Pomodoro tab: circular countdown, short/long breaks, pause and skip, per-day count, custom durations, linked to the river segment.
+
+**0.6.5**
+
+- New daily notes are created through Templater, so the template actually runs.
+
+**0.6.4**
+
+- A segment is written to the day it started, even across midnight; the panel refreshes every 60 s without losing your scroll position.
+
+**0.6.3**
+
+- The stale-session threshold was lowered to 4 hours.
+
+**0.6.2**
+
+- Dropped the merging of adjacent segments with the same name.
+
+**0.6.1**
+
+- Moved the quote below the date bar so it is visible.
+
+**0.6.0**
+
+- Tolerant parsing, pause/resume, undo (10 steps), the stale-session prompt, and the first unit tests.
+
+**0.5.1**
+
+- A quiet quote at the bottom of the panel.
+
+**0.5.0 — 2026-11-28**
+
+- First release: type to start, plain-text segments, colors derived from the text hash, embedded ```river block, URI entry point.
+
 ## Development
 
 There is no build step: `main.js` is the plugin itself, written in plain CommonJS.
@@ -159,3 +215,60 @@ MIT — see [LICENSE](LICENSE).
 - 日记里写 ` ```river ` 可以内嵌面板
 
 数据全是纯 Markdown，卸载插件也能读。
+
+## 更新记录
+
+**未发布**
+
+- 列表里露出的「河流打点」改成插件名 **Time River**（ribbon 标题、URI 失败提示）。
+
+**0.8.2 — 2026-11-29**（0.8.0、0.8.1 没有单独发版，一起在这个版本里）
+
+- 报表页新增月视图：一个月历，每天一根堆叠彩条，点哪天看那天详情。
+- 行尾可以写真实时长（`40m`、`1h40m`），总时长、彩条和图例按它算，不再用开始到结束的跨度。
+- 插件新写的每一行都带上自己的时长（等于这段的跨度），暂停过的记录不再把暂停时间算进总时长。
+
+**0.7.6 — 2026-11-29**
+
+- 变快：合并刷新、数据没变就跳过重建、当天日记按文件修改时间缓存、定时器只在开着面板或番茄时存在。
+
+**0.7.1 — 2026-11-29**
+
+- 报表页能用「‹ ›」一天天往回翻，只读，翻到哪天会记住。
+
+**0.7.0 — 2026-11-29**
+
+- 番茄钟：圆环倒计时、长短休息、暂停跳过、每日番茄数、自定义时长，并且和那一段河流联动。
+
+**0.6.5**
+
+- 新建当天日记走 Templater，模板里的脚本真的会跑。
+
+**0.6.4**
+
+- 一段计时写到它开始的那一天（跨零点也对）；面板每 60 秒刷新，滚动位置不丢。
+
+**0.6.3**
+
+- 超时未收的提醒阈值改到 4 小时。
+
+**0.6.2**
+
+- 去掉相邻同名段落的自动合并。
+
+**0.6.1**
+
+- 面板底部那句引文移到日期栏下面，不再被挡住。
+
+**0.6.0**
+
+- 宽松解析、暂停/继续、撤销 10 步、超时询问，以及第一批单元测试。
+
+**0.5.1**
+
+- 面板底部加一句安静的引文。
+
+**0.5.0 — 2026-11-28**
+
+- 第一个版本：打字即开始、一行纯文本、颜色由文字哈希算出、` ```river ` 内嵌块、URI 入口。
+
