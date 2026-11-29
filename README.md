@@ -113,9 +113,10 @@ Path, date format, and the section keyword are all configurable.
 
 ## Changelog
 
-**Unreleased**
+**1.0.0 — 2026-11-29** (first stable release)
 
-- Renamed the plugin's ribbon label and the URI error notice from 河流打点 to **Time River**, matching the plugin name.
+- The ribbon label and the URI error notice now say **Time River** instead of 河流打点, matching the plugin name.
+- Everything below is unchanged and stable: what 0.8.2 shipped is what 1.0.0 ships.
 
 **0.8.2 — 2026-11-29** (folds in 0.8.0 and 0.8.1, which were never released on their own)
 
@@ -218,9 +219,10 @@ MIT — see [LICENSE](LICENSE).
 
 ## 更新记录
 
-**未发布**
+**1.0.0 — 2026-11-29**（首个正式版）
 
 - 列表里露出的「河流打点」改成插件名 **Time River**（ribbon 标题、URI 失败提示）。
+- 下面各版的内容都保持不变；0.8.2 是什么样，1.0.0 就是什么样。
 
 **0.8.2 — 2026-11-29**（0.8.0、0.8.1 没有单独发版，一起在这个版本里）
 

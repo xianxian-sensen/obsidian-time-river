@@ -1,10 +1,10 @@
 {
-  "id": "time-river",
-  "name": "Time River",
-  "version": "0.8.2",
-  "minAppVersion": "1.4.0",
-  "description": "A one-tap time tracker for your daily note: type what you're doing, tap enter, and each segment is written into your diary's timeline as plain text",
-  "author": "xianxian-sensen",
-  "authorUrl": "https://github.com/xianxian-sensen",
-  "isDesktopOnly": false
+	"id": "time-river",
+	"name": "Time River",
+	"version": "1.0.0",
+	"minAppVersion": "1.4.0",
+	"description": "A one-tap time tracker for your daily note: type what you're doing, tap enter, and each segment is written into your diary's timeline as plain text",
+	"author": "xianxian-sensen",
+	"authorUrl": "https://github.com/xianxian-sensen",
+	"isDesktopOnly": false
 }
