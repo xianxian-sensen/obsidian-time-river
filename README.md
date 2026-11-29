@@ -40,6 +40,10 @@ if you ever uninstall the plugin, the notes are still readable and editable.
 - **Light on battery.** The panel only redraws when the data actually changes; daily notes
   are cached until their file mtime moves; the 1 s pomodoro tick and the 60 s refresh tick
   only exist while a pomodoro or a panel is open. Nothing runs in the background otherwise.
+- **Month view.** Flip the report tab to 月: a month calendar where each day is a
+  stacked bar of that day's activities (height = how long, colours = what), tap any day
+  to open its detail, and a legend of where the month went. Only reads what it needs and
+  caches by file mtime.
 - **Report view, today or any past day.** A 24-hour colored timeline plus a donut chart
   of where the day went. `‹` `›` walk back through earlier days (and *back to today*
   jumps home): that day's timeline, the pomodoros you finished, and a list of its
@@ -141,6 +145,8 @@ MIT — see [LICENSE](LICENSE).
   点一下选中，长按改掉或删掉，按「＋」再加一个。锁屏或退出 Obsidian 也不会走偏，因为剩余
   时间是按时间戳算的，回来接着走；到点你没回来时，那一段按到点时间收，空档不算进工作。
   结束会响两声、手机震一下
+- **月视图**：报表页切「月」，一个月的日历里每天一根堆叠彩条（高=当天多久，色=做了什么），
+  点哪天就看哪天详情，下面还有这个月的图例
 - **不费电**：数据没变就不重绘，当天日记按文件修改时间缓存，1 秒的番茄检查和 60 秒的刷新
   只在开着番茄或面板时才存在；不看它的时候什么都不跑
 - 报表页有 24 小时时间轴和环形图，用「‹ ›」一天天往回翻就能看往日：那天的河流、环形图、

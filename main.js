@@ -28,6 +28,8 @@ const DEFAULT_SETTINGS = {
   templatePath: '模板/日记.md',
   uiTab: 'timer',
   historyDay: null,   // 回顾页停在哪一天（'YYYY-MM-DD'，空就是今天）
+  reportMode: 'day',  // 报表页看「日」还是「月」
+  historyMonth: null, // 月视图停在哪个月（'YYYY-MM'，空就是本月）
   running: null, // { name, color, start, date }
   paused: null,  // { name, color } —— 暂停后等继续，前一段已经记掉了
 
@@ -154,12 +156,59 @@ function parseDayContent(day, content, sectionWord) {
   return { entries, lastEnd };
 }
 
+/** 月历网格：7 列、周一起；用 Date 算，测试桩也能跑 */
+function monthGrid(monthKey) {
+  const m = String(monthKey || '').match(/^(\d{4})-(\d{2})$/);
+  if (!m) return { weeks: [], days: [] };
+  const y = Number(m[1]);
+  const mo = Number(m[2]);
+  if (mo < 1 || mo > 12) return { weeks: [], days: [] };
+  const count = new Date(y, mo, 0).getDate();
+  const firstDow = (new Date(y, mo - 1, 1).getDay() + 6) % 7; // 0 = 周一
+  const cells = [];
+  for (let i = 0; i < firstDow; i++) cells.push(null);
+  const days = [];
+  for (let d = 1; d <= count; d++) {
+    const cell = { day: `${y}-${pad2(mo)}-${pad2(d)}`, num: d };
+    cells.push(cell);
+    days.push(cell);
+  }
+  while (cells.length % 7) cells.push(null);
+  const weeks = [];
+  for (let i = 0; i < cells.length; i += 7) weeks.push(cells.slice(i, i + 7));
+  return { weeks, days };
+}
+
+/** 一天里每个活动占多久；超过 maxParts 种就并成「其他」 */
+function dayTotals(entries, maxParts) {
+  const limit = Math.max(1, Number(maxParts) || 6);
+  const map = new Map();
+  for (const e of entries || []) {
+    if (!e || e.kind !== 'time') continue;
+    const name = String(e.text || '').trim() || '未命名';
+    const cur = map.get(name) || { name, color: colorForEntry(name), min: 0 };
+    cur.min += Math.max(0, e.endMin - e.startMin);
+    map.set(name, cur);
+  }
+  const arr = [...map.values()].filter((x) => x.min > 0).sort((a, b) => b.min - a.min);
+  if (arr.length <= limit) return arr;
+  const head = arr.slice(0, limit - 1);
+  const rest = arr.slice(limit - 1);
+  head.push({
+    name: '其他',
+    color: '#94a3b8',
+    min: rest.reduce((a, x) => a + x.min, 0)
+  });
+  return head;
+}
+
 /** 面板「要不要重建」的指纹：数据没变就别重建 DOM */
 function statusKey(status, extra) {
   const e = (status && status.entries) || [];
   const x = extra || {};
   return [
     'tab:' + (x.tab || ''),
+    'mode:' + (x.mode || ''),
     'day:' + (x.day || ''),
     'stamp:' + (x.stamp || ''),
     'run:' + (status && status.run ? `${status.run.name}@${Math.floor(status.run.start / 60000)}` : '-'),
@@ -200,6 +249,7 @@ class RiverLogPlugin extends Plugin {
     this._bootMs = 0;
     this._dayCache = new Map();
     this._refreshTimer = null;
+    this._monthCache = new Map();
     this._pomoTimer = null;
     this._uiTimer = null;
     this._openViews = 0;
@@ -370,6 +420,7 @@ class RiverLogPlugin extends Plugin {
     const paths = [this.datePath(todayKey()), this.datePath(this.historyDay())];
     if (paths.indexOf(file.path) === -1) return;
     if (this._dayCache) this._dayCache.clear();
+    if (this._monthCache) this._monthCache.clear();
     this.refreshPanels();
   }
 
@@ -1293,7 +1344,7 @@ class RiverLogPlugin extends Plugin {
 
     if (hasStat) {
       cache.set(day, { mtime: st.mtime, size: st.size || 0, data });
-      while (cache.size > 8) cache.delete(cache.keys().next().value);
+      while (cache.size > 40) cache.delete(cache.keys().next().value);
     }
     return data;
   }
@@ -1360,6 +1411,69 @@ class RiverLogPlugin extends Plugin {
     this.settings.historyDay = todayKey();
     await this.saveSettings();
     this.refreshPanels();
+  }
+
+  /* ----- 报表：日 / 月 ----- */
+
+  historyMonth() {
+    const v = String(this.settings.historyMonth || '');
+    return /^\d{4}-\d{2}$/.test(v) ? v : moment().format('YYYY-MM');
+  }
+
+  async historyMonthStep(delta) {
+    const cur = this.historyMonth();
+    const y = Number(cur.slice(0, 4));
+    const mo = Number(cur.slice(5, 7));
+    const d = new Date(y, mo - 1 + (Number(delta) || 0), 1);
+    let key = `${d.getFullYear()}-${pad2(d.getMonth() + 1)}`;
+    const nowKey = moment().format('YYYY-MM');
+    if (key > nowKey) key = nowKey;
+    this.settings.historyMonth = key;
+    await this.saveSettings();
+    this.refreshPanels();
+  }
+
+  async setReportMode(mode) {
+    this.settings.reportMode = mode === 'month' ? 'month' : 'day';
+    await this.saveSettings();
+    this.refreshPanels();
+  }
+
+  async openReportDay(day) {
+    this.settings.historyDay = day;
+    this.settings.reportMode = 'day';
+    await this.saveSettings();
+    this.refreshPanels();
+  }
+
+  /** 这个月所有天的文件版本戳，用来判断月缓存/视图要不要重算 */
+  monthStamp(monthKey) {
+    const grid = monthGrid(monthKey);
+    return grid.days.map((c) => this.dayStamp(c.day)).join(',');
+  }
+
+  /** 一个月的每日聚合；缓存按版本戳命中 */
+  async readMonthStats(monthKey) {
+    const stamp = this.monthStamp(monthKey);
+    const cache = this._monthCache || (this._monthCache = new Map());
+    const hit = cache.get(monthKey);
+    if (hit && hit.stamp === stamp) return hit.data;
+
+    const grid = monthGrid(monthKey);
+    const data = [];
+    for (const cell of grid.days) {
+      const { entries } = await this.readDay(cell.day);
+      const totals = dayTotals(entries);
+      data.push({
+        day: cell.day,
+        num: cell.num,
+        totals,
+        totalMin: totals.reduce((a, x) => a + x.min, 0)
+      });
+    }
+    cache.set(monthKey, { stamp, data });
+    while (cache.size > 6) cache.delete(cache.keys().next().value);
+    return data;
   }
 
   async openTodayNote(app) {
@@ -1851,6 +1965,18 @@ function renderDonut(container, segs, totalMin) {
 
 /* 报表：今天和往日是同一页，用 ‹ › 翻 */
 async function renderReportPane(container, plugin) {
+  /* 日 / 月 切换 */
+  const mode = plugin.settings.reportMode === 'month' ? 'month' : 'day';
+  const toggle = container.createDiv({ cls: 'river-viewtoggle' });
+  [['day', '日'], ['month', '月']].forEach(([key, label]) => {
+    const b = toggle.createEl('button', { text: label, cls: key === mode ? 'is-on' : '' });
+    b.onclick = () => plugin.setReportMode(key);
+  });
+  if (mode === 'month') {
+    await renderMonthPane(container, plugin);
+    return;
+  }
+
   const today = todayKey();
   const day = plugin.historyDay();
   const isToday = day === today;
@@ -1924,7 +2050,88 @@ async function renderReportPane(container, plugin) {
   });
 }
 
-/** 番茄在跑时的一条窄提示，计时页和内嵌块共用 */
+/* 月视图：一个月一条河 */
+async function renderMonthPane(container, plugin) {
+  const monthKey = plugin.historyMonth();
+  const monthLabel = moment(`${monthKey}-01`, 'YYYY-MM-DD').format('YYYY年M月');
+  const nowMonth = moment().format('YYYY-MM');
+  const today = todayKey();
+  const data = await plugin.readMonthStats(monthKey);
+  const totalMin = data.reduce((a, x) => a + x.totalMin, 0);
+  const maxMin = data.reduce((a, x) => Math.max(a, x.totalMin), 0) || 1;
+  const activeDays = data.filter((x) => x.totalMin > 0).length;
+
+  /* 月份条 */
+  const bar = container.createDiv({ cls: 'river-hist-bar' });
+  const prev = bar.createEl('button', { cls: 'river-hist-arrow', text: '‹' });
+  prev.onclick = () => plugin.historyMonthStep(-1);
+  const mid = bar.createDiv({ cls: 'river-hist-day' });
+  mid.createSpan({ text: monthLabel });
+  const next = bar.createEl('button', { cls: 'river-hist-arrow', text: '›' });
+  if (monthKey >= nowMonth) next.addClass('is-off');
+  else next.onclick = () => plugin.historyMonthStep(1);
+
+  const sub = container.createDiv({ cls: 'river-hist-sub' });
+  sub.createSpan({
+    text: totalMin > 0 ? `共 ${fmtDurMin(totalMin)} · 记了 ${activeDays} 天` : '这个月还没有记录'
+  });
+
+  /* 星期表头 + 网格 */
+  const grid = monthGrid(monthKey);
+  const byDay = new Map(data.map((x) => [x.day, x]));
+  const head = container.createDiv({ cls: 'river-month-head' });
+  ['一', '二', '三', '四', '五', '六', '日'].forEach((t) => head.createSpan({ text: t }));
+
+  const body = container.createDiv({ cls: 'river-month-grid' });
+  for (const row of grid.weeks) {
+    for (const cell of row) {
+      if (!cell) {
+        body.createDiv({ cls: 'river-mcell is-empty' });
+        continue;
+      }
+      const info = byDay.get(cell.day) || { totals: [], totalMin: 0 };
+      const btn = body.createEl('button', { cls: 'river-mcell' });
+      btn.createDiv({ cls: 'river-mnum' + (cell.day === today ? ' is-today' : ''), text: String(cell.num) });
+      const barEl = btn.createDiv({ cls: 'river-mbar' });
+      if (info.totalMin > 0) {
+        const h = Math.max(3, Math.round((info.totalMin / maxMin) * 46));
+        const stack = barEl.createDiv({ cls: 'river-mstack' });
+        stack.style.height = `${h}px`;
+        for (const t of info.totals) {
+          const seg = stack.createDiv({ cls: 'river-mseg' });
+          seg.style.height = `${Math.max(2, Math.round((t.min / info.totalMin) * 100))}%`;
+          seg.style.background = t.color;
+          seg.setAttr('title', `${t.name} · ${fmtDurMin(t.min)}`);
+        }
+      }
+      btn.onclick = () => plugin.openReportDay(cell.day);
+    }
+  }
+
+  /* 这个月都花在哪 */
+  const legendMap = new Map();
+  for (const d of data) {
+    for (const t of d.totals) {
+      const cur = legendMap.get(t.name) || { name: t.name, color: t.color, min: 0 };
+      cur.min += t.min;
+      legendMap.set(t.name, cur);
+    }
+  }
+  const legendArr = [...legendMap.values()].sort((a, b) => b.min - a.min).slice(0, 6);
+  if (legendArr.length) {
+    container.createDiv({ cls: 'river-sec-title', text: '这个月都花在哪' });
+    const legend = container.createDiv({ cls: 'river-month-legend' });
+    legendArr.forEach((t) => {
+      const chip = legend.createDiv({ cls: 'river-mlegend' });
+      const dot = chip.createEl('i');
+      dot.style.background = t.color;
+      chip.createSpan({ cls: 'river-mlegend-nm', text: t.name });
+      chip.createSpan({ cls: 'river-mlegend-vl', text: fmtDurMin(t.min) });
+    });
+  }
+}
+
+/* 番茄在跑时的一条窄提示，计时页和内嵌块共用 */
 function pomoMiniRow(container, plugin, now) {
   const pm = plugin.settings.pomo;
   if (!pm) return null;
@@ -2173,13 +2380,22 @@ class RiverPanelView extends ItemView {
     }
     const seq = ++this._seq;
     const tab = this.plugin.settings.uiTab || 'timer';
-    const day = tab === 'reports' ? this.plugin.historyDay() : todayKey();
+    const mode = tab === 'reports'
+      ? (this.plugin.settings.reportMode === 'month' ? 'month' : 'day')
+      : '';
+    const day = tab === 'reports'
+      ? (mode === 'month' ? this.plugin.historyMonth() : this.plugin.historyDay())
+      : todayKey();
     const status = await this.plugin.buildStatus();
     const pomo = this.plugin.settings.pomo;
+    const stamp = mode === 'month'
+      ? this.plugin.monthStamp(this.plugin.historyMonth())
+      : (this.plugin.dayStamp ? this.plugin.dayStamp(day) : '');
     const extra = {
       tab,
+      mode,
       day,
-      stamp: this.plugin.dayStamp ? this.plugin.dayStamp(day) : '',
+      stamp,
       pomo: pomo ? `${pomo.phase}:${pomo.start}:${pomo.paused ? 1 : 0}` : '-',
       err: this.plugin.lastWriteError ? 1 : 0,
       undo: (this.plugin.undoStack || []).length
@@ -2597,6 +2813,8 @@ RiverLogPlugin.__internals = {
   normPomoPresets,
   statusKey,
   parseDayContent,
+  monthGrid,
+  dayTotals,
   renderRiverUI,
   renderPomoPane
 };

@@ -886,3 +886,103 @@ body.is-mobile .river-view {
   font-variant-numeric: tabular-nums;
   font-family: inherit;
 }
+
+/* ---- 报表：日 / 月 切换 ---- */
+.river-viewtoggle {
+  display: flex;
+  background: var(--background-secondary);
+  border-radius: 11px;
+  padding: 3px;
+  margin-bottom: 12px;
+}
+
+.river-viewtoggle button {
+  flex: 1;
+  border: 0;
+  background: transparent;
+  color: var(--text-muted);
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  padding: 6px 0;
+  border-radius: 8px;
+  cursor: pointer;
+  height: auto;
+  box-shadow: none;
+}
+
+.river-viewtoggle button.is-on {
+  background: var(--background-primary);
+  color: var(--text-normal);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.10);
+}
+
+/* ---- 月视图 ---- */
+.river-month-head {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: 5px;
+  margin: 2px 0 6px;
+  font-size: 11px;
+  color: var(--text-faint);
+  text-align: center;
+}
+
+.river-month-grid {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: 5px;
+  margin-bottom: 6px;
+}
+
+.river-mcell {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  min-height: 78px;
+  padding: 5px 4px 6px;
+  border: 0;
+  border-radius: 9px;
+  background: var(--background-secondary);
+  cursor: pointer;
+  height: auto;
+  box-shadow: none;
+}
+
+.river-mcell.is-empty { background: transparent; cursor: default; }
+
+.river-mnum {
+  font-size: 10.5px;
+  color: var(--text-muted);
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.2;
+}
+
+.river-mnum.is-today { color: #ef4444; font-weight: 700; }
+
+.river-mbar {
+  flex: 1;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  margin-top: 3px;
+  min-height: 46px;
+}
+
+.river-mstack {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  border-radius: 4px;
+  overflow: hidden;
+}
+
+.river-mseg { width: 100%; flex: 0 0 auto; }
+
+.river-month-legend { display: flex; flex-direction: column; gap: 6px; }
+
+.river-mlegend { display: flex; align-items: center; gap: 8px; font-size: 12.5px; }
+.river-mlegend i { width: 9px; height: 9px; border-radius: 2.5px; flex: 0 0 auto; }
+.river-mlegend-nm { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.river-mlegend-vl { color: var(--text-muted); font-variant-numeric: tabular-nums; }
