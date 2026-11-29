@@ -97,6 +97,14 @@ function fmtDurSuffix(min) {
   return m === 0 ? `${h}h` : `${h}h${m}m`;
 }
 
+/** 一行日记的原文：新写的行一律带上行尾时长，和手写/导入的老行一个样 */
+function entryLine(startMs, endMs, text, durMin) {
+  const span = (Number(endMs) - Number(startMs)) / 60000;
+  const min = durMin != null ? Number(durMin) : span;
+  const tail = min > 0 ? fmtDurSuffix(Math.max(1, Math.round(min))) : '';
+  return `- @${fmtHM(startMs)}-${fmtHM(endMs)}  ${String(text || '').trim()}${tail ? ` ${tail}` : ''}`;
+}
+
 /** 全角数字/冒号/＠/破折号 → 半角，只为匹配，显示仍用原始行 */
 function normalizeWidths(str) {
   return String(str || '')
@@ -525,7 +533,7 @@ class RiverLogPlugin extends Plugin {
 
     if (pending) {
       await this.writeLine(pending.start, pending.end, pending.text);
-      const line = `- @${fmtHM(pending.start)}-${fmtHM(pending.end)}  ${pending.text}`;
+      const line = entryLine(pending.start, pending.end, pending.text);
       const dayKey = moment(pending.start).format('YYYY-MM-DD');
       this.pushUndo(`切到「${text}」`, async () => {
         this.settings.running = prev;
@@ -603,7 +611,7 @@ class RiverLogPlugin extends Plugin {
 
     const { start, end, text } = done.written;
     await this.writeLine(start, end, text);
-    const line = `- @${fmtHM(start)}-${fmtHM(end)}  ${text}`;
+    const line = entryLine(start, end, text);
     const dayKey = moment(start).format('YYYY-MM-DD');
     this.pushUndo('结束这一段', async () => {
       this.settings.running = prev;
@@ -634,7 +642,7 @@ class RiverLogPlugin extends Plugin {
     await this.saveSettings();
     this.refreshPanels();
     await this.writeLine(start, end, text);
-    const line = `- @${fmtHM(start)}-${fmtHM(end)}  ${text}`;
+    const line = entryLine(start, end, text);
     const dayKey = moment(start).format('YYYY-MM-DD');
     this.pushUndo('暂停这一段', async () => {
       this.settings.running = prev;
@@ -1218,7 +1226,7 @@ class RiverLogPlugin extends Plugin {
     if (endMs <= startMs) return;
     // 行属于「它开始的那一天」：23:50 开始、00:30 结束，要写进昨天
     const date = dateStr || moment(startMs).format('YYYY-MM-DD');
-    const line = `- @${fmtHM(startMs)}-${fmtHM(endMs)}  ${text}`;
+    const line = entryLine(startMs, endMs, text);
     try {
       const { file, fresh } = await this.ensureDailyFile(date);
       await this.appendToSection(file, line, fresh);
@@ -1296,11 +1304,17 @@ class RiverLogPlugin extends Plugin {
     const t = (text || '').trim();
     if (!t) return false;
     if (endMs <= startMs) { new Notice('结束时间得在开始之后'); return false; }
-    // 原来那行记了真实时长（暂停过）就继续带着，跨度改了它也不该被抹掉
+    // 原来那行的时长是「真实专注时间」（和跨度不一样）才留着；只是复述跨度就跟着新时间重算
     const old = oldRaw.match(ENTRY_RE);
-    const durMin = old ? splitDurSuffix(old[6]).durMin : null;
-    const tail = durMin ? `  ${fmtDurSuffix(durMin)}` : '';
-    const newRaw = `- @${fmtHM(startMs)}-${fmtHM(endMs)}  ${t}${tail}`;
+    let keepMin = null;
+    if (old) {
+      const dm = splitDurSuffix(old[6]).durMin;
+      const sm0 = Number(old[2]) * 60 + Number(old[3]);
+      let em0 = Number(old[4]) * 60 + Number(old[5]);
+      if (em0 < sm0) em0 += 1440;
+      if (dm != null && Math.abs(dm - (em0 - sm0)) >= 0.5) keepMin = dm;
+    }
+    const newRaw = entryLine(startMs, endMs, t, keepMin);
     if (newRaw === oldRaw) return true;
     const ok = await this.replaceLine(oldRaw, newRaw);
     if (ok) {
@@ -1319,7 +1333,7 @@ class RiverLogPlugin extends Plugin {
   async testWrite() {
     this.lastWriteError = null;
     const now = Date.now();
-    const line = `- @${fmtHM(now)}-${fmtHM(now + 60000)}  写入测试`;
+    const line = entryLine(now, now + 60000, '写入测试');
     try {
       const { file, fresh } = await this.ensureDailyFile(todayKey());
       await this.appendToSection(file, line, fresh);
@@ -1362,7 +1376,7 @@ class RiverLogPlugin extends Plugin {
     if (!t) return false;
     if (endMs <= startMs) { new Notice('结束时间得在开始之后'); return false; }
     await this.writeLine(startMs, endMs, t, todayKey());
-    const line = `- @${fmtHM(startMs)}-${fmtHM(endMs)}  ${t}`;
+    const line = entryLine(startMs, endMs, t);
     this.pushUndo('补记一段', async () => {
       await this.removeLine(line);
       this.refreshPanels();
@@ -2851,6 +2865,7 @@ RiverLogPlugin.__internals = {
   splitDurSuffix,
   entryMin,
   fmtDurSuffix,
+  entryLine,
   normalizeWidths,
   parseSection,
   insertIntoSection,

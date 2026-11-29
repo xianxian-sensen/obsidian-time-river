@@ -8,9 +8,9 @@ line of text — no forms, no timestamps to compute by hand.
 
 ```markdown
 #### 🌊 河流
-- @7:43-8:05  Morning routine
-- @8:54-9:15  Emails
-- @10:00-11:30  Deep work
+- @7:43-8:05  Morning routine 22m
+- @8:54-9:15  Emails 21m
+- @10:00-11:30  Deep work 1h30m
 ```
 
 Your data stays as **plain Markdown**. No database, no sync service, no lock-in —
@@ -27,7 +27,7 @@ if you ever uninstall the plugin, the notes are still readable and editable.
   one tap opens a form to fill it in.
 - **Editable timeline.** Every entry can be retimed, renamed, or deleted, with up to 10 steps of undo.
 - **Pause and resume.** Pause closes the segment you've already done and keeps the name on deck; resuming starts a fresh segment, so paused time never inflates your total.
-- **Real duration at the end of a line.** If a session was paused somewhere else (an imported focus log, say), the start–end span is longer than the time you actually worked. Append the real length to the end of that line — `40m`, `40分`, `1h40m`, `1.5h` — and every total, bar and legend uses it instead of the span. Lines without it behave exactly as before.
+- **Real duration at the end of a line.** If a session was paused somewhere else (an imported focus log, say), the start–end span is longer than the time you actually worked. Append the real length to the end of that line — `40m`, `40分`, `1h40m`, `1.5h` — and every total, bar and legend uses it instead of the span. The plugin also puts one on every new line it writes (equal to that line's span), so new and imported lines look the same; lines without it behave exactly as before.
 - **Forgiving parser.** `@ 19:20 - 19:50`, full-width colons (`19：20`), em dashes, and `-@8:54-9:15` are all understood. New lines are always written back in the canonical `@H:mm-H:mm` form, so editing an old line normalizes it once.
 - **Pomodoro.** A third tab holds a circular countdown with short and long breaks,
   pause/skip, a per-day count, and a list of the ones you've finished today. Lengths are your own: a grid of
@@ -130,7 +130,7 @@ MIT — see [LICENSE](LICENSE).
 「河流」小节，一行纯文本，格式和你手写的一模一样：
 
 ```markdown
-- @8:54-9:15  刷视频
+- @8:54-9:15  刷视频 21m
 ```
 
 - 没有预设分类，你打什么就是什么
@@ -139,7 +139,7 @@ MIT — see [LICENSE](LICENSE).
 - 能暂停：暂停先把已经做完的那段记上，继续时另起一段，暂停的时间不算进总时长
 - **行尾可以写真实时长**：在别处暂停过的记录（比如导进来的专注记录），开始结束的跨度比
   真正专注的时间长；在这种行的末尾补一段时长——`40m`、`40分`、`1h40m`、`1.5h`——总时长、
-  彩条和图例就按它算，不再用跨度。不写的行照旧
+  彩条和图例就按它算，不再用跨度。插件自己写的新行也一律带上（等于这段的跨度），老的手写行不写也没影响
 - 手写格式很宽松（带空格、全角冒号、长破折号都认），但新写的行统一成 `@H:mm-H:mm`
 - **忘了点开始？** 空闲时输入框下面有个「⏮ 从更早开始」开关，打开后选真正的开始时间，
   再按开始：这一段就从那一刻算起并接着走；最早只能到当天 0 点，和上一段重叠时会提示

@@ -114,3 +114,35 @@ test('指纹：同一行只加了时长字段，指纹也得变', () => {
   }, { tab: 'timer', day: '2025-07-24' });
   assert.notEqual(mk(null), mk(40), '40m 写上去之后必须重绘');
 });
+
+/* ---------- 新写的行一律带时长 ---------- */
+
+const STUB = require('./helpers/obsidian-stub.js');
+const ms = (day, h, m) => STUB.moment(`${day} ${h}:${String(m).padStart(2, '0')}`, 'YYYY-MM-DD H:mm').valueOf();
+
+test('entryLine：新行末尾带时长，等于这段的跨度', () => {
+  const day = '2026-11-29';
+  assert.equal(T.entryLine(ms(day, 8, 0), ms(day, 8, 40), '写作业'), '- @8:00-8:40  写作业 40m');
+  assert.equal(T.entryLine(ms(day, 9, 0), ms(day, 10, 0), '背书'), '- @9:00-10:00  背书 1h');
+  assert.equal(T.entryLine(ms(day, 10, 0), ms(day, 11, 25), '数学'), '- @10:00-11:25  数学 1h25m');
+});
+
+test('entryLine：给了真实时长就按它写（暂停过的情况）', () => {
+  const day = '2026-11-29';
+  assert.equal(T.entryLine(ms(day, 8, 0), ms(day, 8, 50), '写作业', 40), '- @8:00-8:50  写作业 40m');
+});
+
+test('entryLine：不到一分钟也写 1m，不写 0m', () => {
+  const day = '2026-11-29';
+  assert.equal(T.entryLine(ms(day, 8, 0), ms(day, 8, 0) + 20000, '喝水'), '- @8:00-8:00  喝水 1m');
+});
+
+test('entryLine 写出来的行能被 parseSection 认回去（时长一致）', () => {
+  const day = '2026-11-29';
+  const line = T.entryLine(ms(day, 8, 0), ms(day, 8, 50), '写作业', 40);
+  const e = T.parseSection(['#### 🌊 河流', line, '', '#### 待办'].join('\n'), '河流')[0];
+  assert.equal(e.text, '写作业');
+  assert.equal(e.durMin, 40);
+  assert.equal(T.entryMin(e), 40);
+  assert.equal(e.endMin - e.startMin, 50);
+});
