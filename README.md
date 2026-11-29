@@ -65,6 +65,7 @@ Path, date format, and the section keyword are all configurable.
 | --- | --- |
 | Daily note folder / format | Must match Obsidian's core *Daily notes* settings. |
 | Section keyword | Any heading containing this word is treated as the timeline section. |
+| New-note template | Path to the template used when the plugin has to create today's note, e.g. `模板/日记.md`. Leave empty to use Templater's folder template. Templater is used when available, so template JS actually runs. |
 | Minimum seconds | Segments shorter than this are not written (switching merges them into the next one). |
 | Gap prompt (minutes) | Show the gap banner when unrecorded time exceeds this. |
 

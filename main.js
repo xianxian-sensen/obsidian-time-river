@@ -25,6 +25,7 @@ const DEFAULT_SETTINGS = {
   sectionWord: '河流',
   minSeconds: 60,
   gapMinutes: 20,
+  templatePath: '模板/日记.md',
   uiTab: 'timer',
   running: null, // { name, color, start, date }
   paused: null   // { name, color } —— 暂停后等继续，前一段已经记掉了
@@ -462,6 +463,53 @@ class RiverLogPlugin extends Plugin {
     }
   }
 
+  templaterPlugin() {
+    const plugins = this.app.plugins && this.app.plugins.plugins;
+    return plugins ? plugins['templater-obsidian'] : null;
+  }
+
+  /** 用哪份模板建新日记：设置里写死的优先，其次读 Templater 的文件夹模板 */
+  resolveTemplatePath() {
+    const set = String(this.settings.templatePath || '').trim();
+    if (set) {
+      const p = normalizePath(set);
+      const f = this.app.vault.getAbstractFileByPath(p);
+      if (f && f.extension === 'md') return p;
+    }
+    const tp = this.templaterPlugin();
+    const list = tp && tp.settings && Array.isArray(tp.settings.folder_templates)
+      ? tp.settings.folder_templates : [];
+    const folder = String(this.settings.dailyFolder || '').replace(/^\/+|\/+$/g, '');
+    for (const it of list) {
+      const f = String((it && it.folder) || '').replace(/^\/+|\/+$/g, '');
+      if (!f || !it.template) continue;
+      if (folder !== f && !folder.startsWith(`${f}/`)) continue;
+      const p = normalizePath(String(it.template));
+      const t = this.app.vault.getAbstractFileByPath(p);
+      if (t && t.extension === 'md') return p;
+    }
+    return null;
+  }
+
+  /** 交给 Templater 按模板建，模板里的 JS（农历、节日）才会真的跑一遍 */
+  async createFromTemplate(path) {
+    const tplPath = this.resolveTemplatePath();
+    if (!tplPath) return null;
+    const tp = this.templaterPlugin();
+    if (!tp || !tp.templater || typeof tp.templater.create_new_note_from_template !== 'function') return null;
+    const tpl = this.app.vault.getAbstractFileByPath(tplPath);
+    if (!tpl) return null;
+    const dir = path.split('/').slice(0, -1).join('/');
+    const base = path.split('/').pop().replace(/\.md$/i, '');
+    try {
+      const file = await tp.templater.create_new_note_from_template(tpl, dir, base, false);
+      if (file && file.path) return file;
+    } catch (e) {
+      console.error('[time-river] templater create failed', e);
+    }
+    return null;
+  }
+
   async ensureDailyFile(dateStr) {
     const path = this.datePath(dateStr);
     const existing = this.app.vault.getAbstractFileByPath(path);
@@ -469,6 +517,11 @@ class RiverLogPlugin extends Plugin {
 
     await this.ensureFolder(path.split('/').slice(0, -1).join('/'));
 
+    // 1) 优先按他的日记模板建（Templater 语法的那份，会真的渲染）
+    const viaTpl = await this.createFromTemplate(path);
+    if (viaTpl) return { file: viaTpl, fresh: false };
+
+    // 2) 其次是核心「日记」插件，但它只认「今天」
     const core = this.app.internalPlugins && this.app.internalPlugins.getPluginById
       ? this.app.internalPlugins.getPluginById('daily-notes') : null;
     const inst = core && core.instance;
@@ -482,7 +535,9 @@ class RiverLogPlugin extends Plugin {
     const again = this.app.vault.getAbstractFileByPath(path);
     if (again) return { file: again, fresh: true };
 
+    // 3) 兜底：只建一个河流标题，不再假装格式是对的
     const f = await this.app.vault.create(path, `#### 🌊 ${this.settings.sectionWord}\n`);
+    new Notice('没找到日记模板，这篇只建了河流标题；到插件设置里填一下模板路径');
     return { file: f, fresh: true };
   }
 
@@ -1367,6 +1422,15 @@ class RiverSettingTab extends PluginSettingTab {
       .addText((t) => t.setValue(this.plugin.settings.sectionWord)
         .onChange(async (v) => {
           this.plugin.settings.sectionWord = v.trim() || '河流';
+          await this.plugin.saveSettings();
+        }));
+
+    new Setting(containerEl)
+      .setName('新日记用哪份模板')
+      .setDesc('填模板文件的路径，比如 模板/日记.md。留空就用 Templater 里配的文件夹模板')
+      .addText((t) => t.setValue(this.plugin.settings.templatePath || '')
+        .onChange(async (v) => {
+          this.plugin.settings.templatePath = v.trim();
           await this.plugin.saveSettings();
         }));
 

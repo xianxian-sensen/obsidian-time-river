@@ -9,11 +9,14 @@ function mk(d) {
       const y = d.getFullYear();
       const mo = d.getMonth() + 1;
       const da = d.getDate();
-      if (f === 'YYYY-MM-DD') return `${y}-${p2(mo)}-${p2(da)}`;
-      if (f === 'H:mm') return `${d.getHours()}:${p2(d.getMinutes())}`;
-      if (f === 'M月D日') return `${mo}月${da}日`;
       if (f === 'dddd') return ['周日', '周一', '周二', '周三', '周四', '周五', '周六'][d.getDay()];
-      return '';
+      if (f === 'H:mm') return `${d.getHours()}:${p2(d.getMinutes())}`;
+      return String(f)
+        .replace(/YYYY/g, String(y))
+        .replace(/MM/g, p2(mo))
+        .replace(/DD/g, p2(da))
+        .replace(/M月/g, `${mo}月`)
+        .replace(/D日/g, `${da}日`);
     },
     valueOf() { return d.getTime(); },
     startOf() { const x = new Date(d); x.setHours(0, 0, 0, 0); return mk(x); },
