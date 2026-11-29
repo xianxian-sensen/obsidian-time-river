@@ -113,7 +113,7 @@ Path, date format, and the section keyword are all configurable.
 
 ## Changelog
 
-**1.0.0 — 2026-11-29** (first stable release)
+**1.0.0 — 2026-11-29 16:25** (first stable release, published as [release 1.0.0](https://github.com/xianxian-sensen/obsidian-time-river/releases/tag/1.0.0))
 
 - The ribbon label and the URI error notice now say **Time River** instead of 河流打点, matching the plugin name.
 - Everything below is unchanged and stable: what 0.8.2 shipped is what 1.0.0 ships.
@@ -219,7 +219,7 @@ MIT — see [LICENSE](LICENSE).
 
 ## 更新记录
 
-**1.0.0 — 2026-11-29**（首个正式版）
+**1.0.0 — 2026-11-29 16:25**（首个正式版，发布记录见 [release 1.0.0](https://github.com/xianxian-sensen/obsidian-time-river/releases/tag/1.0.0)）
 
 - 列表里露出的「河流打点」改成插件名 **Time River**（ribbon 标题、URI 失败提示）。
 - 下面各版的内容都保持不变；0.8.2 是什么样，1.0.0 就是什么样。
