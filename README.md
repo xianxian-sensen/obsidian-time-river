@@ -37,6 +37,9 @@ if you ever uninstall the plugin, the notes are still readable and editable.
   the phone or leaving Obsidian doesn't drift it. If you're away when a pomodoro ends,
   the segment is closed at its end time instead of when you come back — the gap doesn't
   get counted as work.
+- **Light on battery.** The panel only redraws when the data actually changes; daily notes
+  are cached until their file mtime moves; the 1 s pomodoro tick and the 60 s refresh tick
+  only exist while a pomodoro or a panel is open. Nothing runs in the background otherwise.
 - **Report view, today or any past day.** A 24-hour colored timeline plus a donut chart
   of where the day went. `‹` `›` walk back through earlier days (and *back to today*
   jumps home): that day's timeline, the pomodoros you finished, and a list of its
@@ -138,6 +141,8 @@ MIT — see [LICENSE](LICENSE).
   点一下选中，长按改掉或删掉，按「＋」再加一个。锁屏或退出 Obsidian 也不会走偏，因为剩余
   时间是按时间戳算的，回来接着走；到点你没回来时，那一段按到点时间收，空档不算进工作。
   结束会响两声、手机震一下
+- **不费电**：数据没变就不重绘，当天日记按文件修改时间缓存，1 秒的番茄检查和 60 秒的刷新
+  只在开着番茄或面板时才存在；不看它的时候什么都不跑
 - 报表页有 24 小时时间轴和环形图，用「‹ ›」一天天往回翻就能看往日：那天的河流、环形图、
   收掉的番茄和做过的每一段都在，点一行跳到那天的日记（翻旧日子不会新建或改坏旧行）
 - 颜色由文字本身算出来，同一个词永远同一个色，不用配任何词表
